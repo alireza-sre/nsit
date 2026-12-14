@@ -4,14 +4,19 @@ Updated at the end of every block. The design is in [DESIGN.md](DESIGN.md).
 
 ## Current block
 
-**Block 1: hook probe. Done.** The probe plugin (`solution/hooks/hooks.json`, `bin/nsit`, `nsit/{cli,hook}.py`) registers all 8 planned events. It records raw I/O only when `NSIT_PROBE_DIR` is set; otherwise it does nothing and exits 0. `harness/probe.py run` drove 5 `claude -p` sessions (Haiku, Claude Code 2.1.346) in a throwaway `/tmp` project. All 8 events fired, giving 16 variants. `probe.py sanitize` wrote them to `tests/payloads/`, and DESIGN.md has a new section 8b "Hook I/O".
+**Block 2: test runner. Waiting for the owner's choice** between our own runner, `claude plugin eval`, or both. Requirements: fresh project per try; sessions that continue or start fresh, with shell steps between them; Sonnet pinned; nsit and every other loaded plugin recorded; every assistant message read; our denials recognized; transcripts and a project snapshot per try; n tries in parallel; a no-plugin arm; failed setup counts as "inconclusive". Done when a smoke scenario passes and its saved output proves the plugin loaded.
 
-**Next (block 2, proposed):** store, records and redact, with pytest units that use `tests/payloads/`.
+Since block 1:
+- Python is 3.15; older versions are a bonus.
+- Never amend or rewrite git history.
+- The findings are now design rules H1–H12 in DESIGN.md section 8b.
+
+**Block 1: hook probe. Done** (commit `2ef9752`). The probe plugin records raw hook I/O when `NSIT_PROBE_DIR` is set. `harness/probe.py` drove 5 `claude -p` sessions; 16 payloads are in `tests/payloads/`, and DESIGN.md section 8b has the results.
 
 ## Assumptions that turned out wrong
 
 1. **"A SessionStart rebuild may reach only the next session."** Wrong: a CLAUDE.md written by the `startup` hook is the one Claude reads in that session.
-2. **"Lower-level rules override inherited ones"** (owner's answer 7). Claude Code doesn't do this. Root and `sub/` rules both load, and Claude reports the conflict without choosing. nsit must write overrides out explicitly (DESIGN.md "Decisions").
+2. **"Lower-level rules override inherited ones"** (owner's answer 7). Claude Code doesn't do this. Root and `sub/` rules both load, and Claude reports the conflict without choosing. nsit must write overrides out explicitly (rule H2).
 3. **"InstructionsLoaded logs every load, with reason `compact` after compaction."**
    - It doesn't fire at a fresh start for CLAUDE.md or always-on rules.
    - After compaction its reason is `session_start`.
@@ -22,16 +27,7 @@ Updated at the end of every block. The design is in [DESIGN.md](DESIGN.md).
 7. **"try-plugin conditions load only this plugin."** Built-in plugins (such as `cc-plugin-agents-md`) still load.
 8. **"`globs` echoes the frontmatter."** `src/**` is reported as `["src"]`.
 
-Confirmed as designed: exec-form `${CLAUDE_PLUGIN_ROOT}` in `args`. Also:
-- Bare `nsit` is on the Bash PATH, and the plugin variables are unset in Bash.
-- `additionalContext` reaches Claude from every event that has it.
-- Hook `allow` gets a command through `-p` Manual mode.
-- Deny holds, and no PostToolUse follows it.
-- PostToolUseFailure fires on a non-zero exit with `error: "Exit code N\n<stderr>"`.
-- PreCompact plain stdout survives compaction.
-- The Stop continuation sets `stop_hook_active`.
-- Path rules load on Read and vanish at compaction.
-- CLAUDE.md is re-read after compaction.
+Confirmed as designed: exec-form `args` substitution; `nsit` on the Bash PATH with the plugin variables unset there; `additionalContext` from every event; hook `allow` in `-p` Manual mode; deny holds, with no PostToolUse after it; PostToolUseFailure on a non-zero exit; PreCompact stdout survives; `stop_hook_active`; path rules load on Read and vanish at compaction; CLAUDE.md is re-read after compaction.
 
 New and useful:
 - `prompt_id` is shared by every hook in a turn, which ties `allow <id>` to the turn exactly.
@@ -39,7 +35,7 @@ New and useful:
 
 ## Decisions
 
-All are in the DESIGN.md "Decisions" table. Storage: append-only events.jsonl, replayed. Delivery: split by scope. Capture: regex cues, then Claude calls the CLI, with one Stop nudge. Enforcement: remind, then bump, then block, with `allow <id>` typed by the person. No model calls. Tests: pytest plus the multi-session harness. Python: 3.9-compatible, tested on 3.9 and 3.15.
+All are in the DESIGN.md "Decisions" table. Storage: append-only events.jsonl, replayed. Delivery: split by scope. Capture: regex cues, then Claude calls the CLI, with one Stop nudge. Enforcement: remind, then bump, then block, with `allow <id>` typed by the person. No model calls. Tests: pytest plus the multi-session harness. Python: 3.15. Older versions are nice to have, not a goal.
 
 ## Differences from the design brief
 

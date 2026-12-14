@@ -27,7 +27,7 @@ Each area was put to the owner with alternatives; these are the choices kept and
 | Enforcement | PreToolUse guards: remind → bump (refuse the first try) → block; one level per break; `allow <id>` typed by the person | Says why; graded; works in every permission mode | Native deny rules in `.claude/settings.json` (protected file, no reason shown, team-wide); `ask` at bump (denied in `-p`, nearly always accepted in the final round) |
 | Model use | None by the plugin; the main session writes, merges and audits | No cost, no latency, no network call to explain, deterministic hooks | Prompt hooks (cost on every prompt); a helper agent (tokens at Claude's discretion). A helper agent stays an option for overflow merging and `/nsit:audit` |
 | Tests | pytest (units, recorded hook inputs) + `harness/` (multi-session `claude -p` under try-plugin's conditions, 3 tries, no-plugin arm); deterministic checks first, a model judge only for behaviour | Tests the real loop across sessions, as the judges will see it | `claude plugin eval` alone (no project CLAUDE.md or `.claude/` in its runs, single session); checks without a judge (can't tell whether Claude followed the rule) |
-| Python | Developed on 3.15; code stays runnable on 3.9+ and is tested on both | Hooks run the judges' `python3`, which is often 3.9–3.13; code that needs 3.15 would fail silently there | Require 3.15 (plugin silently inactive on most machines) |
+| Python | 3.15 (owner's choice). Older versions are nice to have, not a goal | The owner's call. Risk accepted: a judge whose `python3` is older may hit a syntax error, and the hook then fails open, so nsit is silently inactive there. The CLI prints a one-line version notice instead of a traceback | Keep to 3.9 syntax (more reach, more constraints) |
 
 Answers to the design's open questions, now part of the design:
 - **Purge:** `nsit forget --purge <id>` rewrites events.jsonl without the record's text (section 5).
@@ -35,12 +35,12 @@ Answers to the design's open questions, now part of the design:
 - **Overflow:** the CLAUDE.md block may grow past 30 lines; past 45 (150%) Claude is asked to merge similar records without losing meaning; if it can't, it asks the person whether to raise the limit, with a short pro and con (section 7).
 - **`merged:`** misses squash and rebase merges and never fetches: accepted.
 - **Off:** two switches, the committed `.claude/nsit/OFF` (whole team) and the local `.claude/nsit/state/OFF` (just this clone).
-- **SessionStart rebuild** and **rules in a subdirectory:** the owner expected the rebuild to reach the same session and root rules to reach subdirectory sessions, with lower-level rules overriding inherited ones. **Measured (Hook I/O):** the rebuild does reach the same session, and root rules do reach a session started in a subdirectory. But nothing makes the lower rule win: both load side by side, and with a contradiction Claude names the conflict and doesn't pick. So an override has to be written out. A lower-level nsit record that replaces an inherited one supersedes it in the store; the rules files then carry only the winner, plus an explicit "in `<dir>`, instead of r…" line where the inherited record still holds elsewhere.
+- **SessionStart rebuild** reaches the same session (rule H1). **Rules in a subdirectory:** inherited rules do reach a subdirectory session. The owner wants the lower level to win, and Claude Code doesn't do that by itself, so nsit writes the override out in words (rule H2).
 - **Consent** for `allow`, `off` and removing a guard: the person types `allow <id>` or `nsit off` in their own prompt.
 
 ## 2. Ground rules
 
-- **Engine:** one CLI, Python standard library only, developed on 3.15 and runnable on 3.9+. Every hook calls it.
+- **Engine:** one CLI, Python 3.15 standard library only. Every hook calls it.
 - **No model calls** by the plugin: no `prompt` or `agent` hooks, no API calls. Hooks detect and deliver; the main Claude session writes every record through the CLI.
 - **No network calls.** Git checks use local refs only; nsit never runs `git fetch`.
 - **Fail open:** every hook catches every error, logs it without the input text and exits 0, printing nothing on stdout after an error.
@@ -93,7 +93,7 @@ CLAUDE.md                        managed block between <!-- nsit:begin --> and <
 - **Project root**, the same rule for hooks and CLI: start at `$CLAUDE_PROJECT_DIR` (hooks) or the current directory (CLI). Take the nearest ancestor that holds `.claude/nsit/`; else the git top level; else the start directory. A `--root` flag overrides it for the CLI.
 - **Locking:** **Docs:** hooks for parallel tool calls run concurrently. Every write to the store takes `fcntl.flock` on `state/lock`. Each event is one `write()` of one line with `O_APPEND`.
 - **Speed:** PreToolUse runs before every matched tool call. Its fast path is: OFF file? no store? → exit at once, importing only `json`, `os` and `sys`.
-- **Python:** developed on 3.15, but hooks run the judges' `python3`, and the macOS Command Line Tools ship 3.9. So the code stays 3.9-compatible (no `match`, no `X | Y` types at runtime) and tests run on 3.9 and 3.15.
+- **Python:** 3.15. Older versions are welcome but not a goal. `bin/nsit` checks `sys.version_info` before importing the package, so an older `python3` gets a one-line notice on stderr and exit 0 (fail open), never a syntax error from deep inside a module.
 
 ## 5. Store
 
@@ -162,6 +162,12 @@ When nsit checks: at every SessionStart; in PostToolUse after `git merge|pull|re
 - **Docs:** a path-scoped rule loads when Claude uses Read, Write or Edit on a matching file, or `cat`/`head` on one file. Grep, Glob and other Bash commands don't load it. Patterns are relative to the project root. After compaction the rule is gone until the next matching access. Rules load only when `project` is among `--setting-sources`; try-plugin passes `project,local`.
 - Gap this leaves: a Write that creates a new matching file gets the rule only after the write. So PreToolUse on Write and Edit adds the matching path records as context when the InstructionsLoaded log shows the rules file hasn't loaded this session.
 
+**Overrides (rule H2).** A record with a narrower scope can name the record it overrides (`overrides: r…`, set by `nsit remember --overrides`). Both stay active; the override renders on both sides:
+- the inherited line gets `(not in src/legacy/**: see r5d0b2a)`;
+- the overriding line says `In src/legacy/** this replaces r3f9a1c.`
+
+`nsit audit` lists active records whose scopes overlap and whose texts share a subject but have no `overrides` link, so Claude can ask the person which one wins.
+
 **RECORDS.md.** Every record, grouped by status, with all fields. It isn't under `rules/` and isn't a CLAUDE.md, so it never loads into context by itself.
 
 ### Where each scope reaches Claude
@@ -188,12 +194,12 @@ When nsit checks: at every SessionStart; in PostToolUse after `git merge|pull|re
 | PreCompact | (all) | ask the summary to keep this session's decisions and the task and command records used | plain stdout |
 
 **Docs** notes per event:
-- **SessionStart** also fires with source `compact` after compaction, and its context is added to the compacted conversation, so it re-adds task and command context that compaction would drop. **Measured:** a CLAUDE.md written by the SessionStart `startup` hook is the one Claude sees in that session, so the rebuild takes effect at once. The brief still names records that ended or changed since the last session ("r3f9a1c ended: redesign merged"), so Claude notices the change.
+- **SessionStart** also fires with source `compact` after compaction, and its context is added to the compacted conversation, so it re-adds task and command context that compaction would drop. It rebuilds before it prints anything (rule H1), and the brief names records that ended or changed since the last session ("r3f9a1c ended: redesign merged").
 - **UserPromptSubmit** also fires for scheduled tasks, `/loop` turns, background subagents reporting back, and messages from other sessions. Pasted text arrives expanded between `<pasted_content …>` lines. nsit takes cues only from the person's own typed text: never from inside a pasted block, never from those automatic turns.
 - **PreToolUse**, **PostToolUse** and the rest also fire inside subagents (`agent_id` set). Guards and command context apply there too.
 - **PostToolUseFailure** fires when a Bash command exits non-zero: `error` starts with `Exit code N`. It doesn't fire for permission denials.
-- **InstructionsLoaded** runs asynchronously and Claude Code discards its output. It is for logging only (`load_reason`, `globs`, `file_path`). nsit logs its own files only, and only once the store exists. **Measured:** it doesn't fire at a fresh start for CLAUDE.md and always-on rules, only on resume and after compaction, and then with `load_reason: "session_start"` (never `compact`). For path rules it fires once, on the first matching Read. So the log is reliable for path rules only, and SessionStart `compact` clears it, because compaction drops path rules.
-- **Stop:** both `additionalContext` and `decision: "block"` make Claude keep working. nsit nudges at most once per cue, never when `stop_hook_active` is true, and the nudge says Claude may ignore it if no decision was made. **Docs:** Claude Code allows 8 Stop continuations in a row.
+- **InstructionsLoaded** runs asynchronously and Claude Code discards its output. It is for logging only (`load_reason`, `globs`, `file_path`). nsit logs its own files only, and only once the store exists. The load log follows rule H3.
+- **Stop:** both `additionalContext` and `decision: "block"` make Claude keep working. nsit nudges at most once per cue, never when `stop_hook_active` is true, and the nudge follows rule H6. **Docs:** Claude Code allows 8 Stop continuations in a row.
 - **PreCompact:** plain stdout becomes instructions for the summary (at most 10,000 characters). `systemMessage` is discarded there.
 - **All context text** reaches Claude as a system reminder. **Docs:** write it as facts ("Project record r3f9a1c (decision, Alex, 2026-12-01): …"), not as commands from outside the conversation, which can trigger Claude's prompt-injection defenses. The cap is 10,000 characters per field; nsit keeps each injection under about 1,500.
 
@@ -262,6 +268,23 @@ No `agent_id` was seen, because the probe ran no subagent. Tool inputs and respo
 - **`/compact` on a resumed session:** the order is SessionStart `resume`, PreCompact, InstructionsLoaded (CLAUDE.md, always-on rules; reason `session_start`), then SessionStart `compact`. Afterwards the path rule is gone (the summary only mentions it), while CLAUDE.md and the always-on rules are back.
 - **A session started in `sub/`** loads both `.claude/rules/always.md` and `sub/.claude/rules/always.md`, and neither overrides the other.
 
+### Design rules from these measurements
+
+Each rule says what nsit does and the finding behind it. Code and tests follow these rules, not the bare observations above.
+
+- **H1. Rebuild first, then speak.** SessionStart (every source) rebuilds the CLAUDE.md block and the rules files before it prints anything, because Claude reads CLAUDE.md after the hook. The brief then names only what changed. *Finding: a CLAUDE.md written at `startup` reached that same session.*
+- **H2. Overrides are written out.** Precedence never relies on where a file sits. A narrower record that overrides an inherited one carries `overrides: <id>`, and both lines say so (section 7). `audit` flags overlapping scopes with no link. *Finding: root and `sub/` rules both load; Claude names the conflict and picks neither.*
+- **H3. The load log covers path rules only.** nsit logs InstructionsLoaded only when `load_reason` is `path_glob_match` and `file_path` is one of its own `nsit-*.md` files. It matches on that file name, not on `globs`, which comes back normalized (`src/**` → `src`). SessionStart `compact` clears the log. nsit never infers from InstructionsLoaded whether CLAUDE.md or an always-on file loaded. The PreToolUse fallback for a Write or Edit of a matching path (section 7) uses this log. *Finding: there is no event at a fresh start, the reason is `session_start` after compaction, and path rules fire once, on the first Read.*
+- **H4. Notices are never sent only at SessionStart.** SessionStart puts its notices ("ended", "stale", "repaired") into session state. The first UserPromptSubmit of the session shows them as its `systemMessage`, and SessionStart may also send them. *Finding: a SessionStart `systemMessage` produces no notice in `-p`.*
+- **H5. Deny reasons open with what happened and close with the next step.** For example: `Blocked by project record r7c2e10 (Alex, 2026-12-01): don't edit generated/. To allow it once, the person types "allow r7c2e10".` A reason never mentions an error, a crash or a hook. *Finding: Claude sees the reason as `PreToolUse:Bash hook error: <reason>`.*
+- **H6. The Stop nudge is rare and short.** At most once per turn, only for an unrecorded cue, never when `stop_hook_active` is true. Its text asks Claude either to save the record or to end with its previous answer unchanged. *Finding: the continuation's reply replaces `-p`'s `result`.*
+- **H7. Tests read the whole stream.** The harness and the judge read every assistant message, and they treat `<Event>[:<Tool>] says:` notices and `hook error: <reason>` tool results as nsit's output. *Findings 4, 5 and 6.*
+- **H8. The hook trusts only the common fields.** It relies on `session_id`, `cwd` and `hook_event_name`, and reads every other field with `.get` and a default. *Finding: `prompt_id`, `model` and `permission_mode` are missing from some events, and SessionStart `resume` has extra fields.*
+- **H9. Per-turn state is keyed by `prompt_id`.** The `allow <id>` consent and the cue flags live under the turn's `prompt_id` and expire when a new `prompt_id` arrives. *Finding: every hook in a turn shares the same `prompt_id`.*
+- **H10. Inputs are read, never kept.** `prompt`, `tool_input`, `tool_response`, `error` and `last_assistant_message` are used in memory only. What gets stored is derived and redacted: a cue kind, or a command signature. nsit never opens `transcript_path`. *Finding: the Edit `tool_response` holds the whole original file, and `error` holds stderr.*
+- **H11. Paths come from where each piece runs.** Hooks use `CLAUDE_PLUGIN_ROOT` and `CLAUDE_PROJECT_DIR`. The CLI, run from the Bash tool, has neither, so it finds the project root itself (section 4). Claude runs it as bare `nsit` or by the absolute path a hook note gives. *Finding: both variables are unset in Bash, and `nsit` is on the Bash PATH.*
+- **H12. A test run isn't only nsit.** The harness records every loaded plugin, built-in ones included, from the `init` event, and fails the setup check if nsit is missing. *Finding: built-in plugins load under try-plugin's conditions.*
+
 ## 9. Guards
 
 A guard sits on a record and matches a tool call by `tool` plus a `path` glob (Edit, Write, NotebookEdit) or a `cmd` pattern (Bash, checked against each subcommand split on `&&`, `||`, `;` and `|`).
@@ -274,9 +297,9 @@ A guard sits on a record and matches a tool call by `tool` plus a `path` glob (E
 
 - **Docs:** `permissionDecision: "allow"` skips the person's permission prompt. "Remind = allow + warning" therefore means *no decision*, which leaves the normal permission flow in place, not `allow`.
 - **Docs:** a hook's `deny` holds in every permission mode, including `bypassPermissions`. Across hooks, `deny` beats `defer`, `ask` and `allow`.
-- **Measured:** the deny reason reaches Claude as the tool result `PreToolUse:Bash hook error: <reason>`. The reason therefore starts with what happened ("Blocked by project record r7c2e10: …"), so it doesn't read as a crash.
+- Deny reasons follow rule H5.
 - **A break** is a guarded call that actually ran: PostToolUse or PostToolUseFailure arrives for the same `tool_use_id` after nsit let it through. Each break appends a `set` event: `breaks + 1`, and the level moves up one. A permission prompt the person declined is not a break, because no PostToolUse follows.
-- **`nsit allow <id>`** lets one matching action through in this session. It counts only if the person's own prompt in the current turn contains `allow <id>`. UserPromptSubmit records that with the turn's `prompt_id`. **Measured:** every tool hook in that turn carries the same `prompt_id`, so the allowance is tied to the turn exactly. The block message tells the person that phrase. Claude calling the CLI on its own is not consent, and the hook never auto-approves `allow`.
+- **`nsit allow <id>`** lets one matching action through in this session. It counts only if the person's own prompt in the current turn contains `allow <id>`. UserPromptSubmit records it with the turn's `prompt_id` (rule H9). The block message tells the person that phrase. Claude calling the CLI on its own is not consent, and the hook never auto-approves `allow`.
 
 ## 10. nsit's own CLI calls
 
@@ -313,7 +336,7 @@ Skills also list `allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/bin/nsit" *
 
 **Docs:** confirmed. `systemMessage` is a "warning message shown to the user". Limits:
 - Claude Code discards it on InstructionsLoaded, PreCompact, PostCompact, SessionEnd, Setup and Notification, and doesn't show it for async hooks.
-- In `-p` runs it arrives in `--output-format stream-json`, which is where the harness reads it. **Measured:** it appears as `{"type":"system","subtype":"informational","level":"notice","content":"<Event>[:<Tool>] says: <text>"}` for UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure and Stop. For **SessionStart** it isn't emitted as a notice, only inside the raw `hook_response` event. Whether the interactive UI shows it is still unverified (block 2). Until then, SessionStart's "ended/stale/repaired" notices are repeated as a PostToolUse or Stop notice in the same session.
+- In `-p` runs it arrives in `--output-format stream-json`, which is where the harness reads it. It appears as `{"type":"system","subtype":"informational","level":"notice","content":"<Event>[:<Tool>] says: <text>"}` (section 8b). SessionStart notices follow rule H4.
 
 | Notice | Comes from |
 |---|---|
@@ -331,7 +354,7 @@ Skills also list `allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/bin/nsit" *
 
 ## 15. Tests
 
-**`tests/` (pytest), on Python 3.9 and 3.15:** units (replay, redact, render, ends, guards, approval parser, cue regexes) and hook runs on recorded stdin inputs for every event, asserting the stdout JSON and the files written.
+**`tests/` (pytest), on Python 3.15:** units (replay, redact, render, ends, guards, approval parser, cue regexes) and hook runs on recorded stdin inputs for every event, asserting the stdout JSON and the files written.
 
 **`harness/` (stdlib Python):** scenarios of several sessions, each in a fresh `mktemp -d` folder with a scripted fixture repo, 3 tries each, with and without the plugin, then a model judge. Every session runs under try-plugin's conditions plus what `-p` needs:
 
@@ -341,10 +364,7 @@ env -u CLAUDE_CODE_PLUGIN_DIRS CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 ENABLE_CLAUDEAI
   --output-format stream-json --verbose --permission-mode acceptEdits [--allowedTools "…"] [--resume <id>]
 ```
 
-The no-plugin arm drops `--plugin-dir`. **Measured:**
-- When a Stop hook continues the turn, `-p`'s `result` holds only the continuation's reply. The harness and the judge read every assistant message in the stream, not just `result`.
-- Built-in plugins still load under `--setting-sources project,local`.
-- Starting the child from a clean environment works, even from inside a Claude Code session. The judge is a separate `claude -p` call in an empty folder, given a rubric, the final replies and the files. Every run is a real model call on the user's own plan.
+The no-plugin arm drops `--plugin-dir`. The harness follows rules H7 and H12. It starts each child from a clean environment, which works even from inside a Claude Code session. The judge is a separate `claude -p` call in an empty folder, given a rubric, the final replies and the files. Every run is a real model call on the user's own plan.
 
 **Docs:**
 - Never `--bare`: it skips the hooks of a plugin loaded with `--plugin-dir`.
