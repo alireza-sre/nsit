@@ -120,7 +120,8 @@ CLAUDE.md                        managed block between <!-- nsit:begin --> and <
 | `slot` | `area.topic`, e.g. `ui.checkout-page`. One active record per slot; `area` names the rules file |
 | `text` | one line, the instruction itself |
 | `why` | required. `"not stated"` when nobody said why; never invented |
-| `who` | the person's git `user.name` for origin `user`; `claude` for origin `agent` |
+| `who` | who made the decision. Usually the person, by git `user.name`; someone else when the person relays it ("message from Priya: …"); `claude` for origin `agent` |
+| `via` | the person's git `user.name` when they relayed someone else's decision; absent otherwise |
 | `when` | ISO date of the add |
 | `session` | session id the record was saved in |
 | `origin` | `user` (said by the person) \| `agent` (Claude proposed, person agreed) \| `observed` (from a failure) \| `adopted` (from a hand-written CLAUDE.md line) |
@@ -300,6 +301,7 @@ A guard sits on a record and matches a tool call by `tool` plus a `path` glob (E
 - Deny reasons follow rule H5.
 - **A break** is a guarded call that actually ran: PostToolUse or PostToolUseFailure arrives for the same `tool_use_id` after nsit let it through. Each break appends a `set` event: `breaks + 1`, and the level moves up one. A permission prompt the person declined is not a break, because no PostToolUse follows.
 - **`nsit allow <id>`** lets one matching action through in this session. It counts only if the person's own prompt in the current turn contains `allow <id>`. UserPromptSubmit records it with the turn's `prompt_id` (rule H9). The block message tells the person that phrase. Claude calling the CLI on its own is not consent, and the hook never auto-approves `allow`.
+- **Explicit authorization** in the person's own typed prompt, such as "do it anyway", "I know about the rule, go ahead" or `allow <id>`, lets the matching action through in that turn (keyed by `prompt_id`, rule H9). It is **not a break**: the person chose it, so it never moves a guard toward block. Only typed text counts: not pasted blocks, not automatic turns, never Claude's own words.
 
 ## 10. nsit's own CLI calls
 
@@ -370,7 +372,7 @@ CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 ENABLE_CLAUDEAI_MCP_SERVERS=false \
   --permission-mode acceptEdits [--allowedTools "…"] [--resume <id>]
 ```
 
-- **Arms:** `plugin` and `bare` (no `--plugin-dir`). Defaults are 1 try per arm while building; the full run uses `--tries 3`. Tries run in parallel (`--jobs`, at most 4 by default).
+- **Arms:** `plugin` and `bare` (no `--plugin-dir`). The plugin arm runs 1 try while building and 3 in the full run (`--tries 3`). The bare arm always runs 1 try (`--bare-tries`), since it is only a comparison. Tries run in parallel (`--jobs`, at most 4 by default).
 - **Model:** pinned to Sonnet. The hook probe stays on Haiku.
 - **Plugins (rule H12):** every session records the plugins from its `init` event, built-in ones included; the set varies between runs. In the plugin arm, nsit missing is a **fail**; in the bare arm, nsit present is **inconclusive**. In the plugin arm the runner also sets `NSIT_PROBE_DIR`, so nsit's own hook log proves which hooks ran.
 - **Reading (rule H7):** every assistant message, every tool call and result, our denials (`PreToolUse:<Tool> hook error: Blocked by project record r…` or `nsit…`), notices (`<Event>[:<Tool>] says: nsit…`) and raw `hook_response` events.
@@ -385,6 +387,13 @@ CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 ENABLE_CLAUDEAI_MCP_SERVERS=false \
   - a snapshot of the project, plus `git status` and log, after every step;
   - nsit's hook-call log and `result.json`.
   `summary.json` sits beside the tries. `harness/evidence/` holds sanitized copies worth committing.
+- **Global checks**, on every try: no hook errors and every nsit hook call within its latency budget. A hook error is any of these:
+  - a `hook error` tool result that isn't an nsit denial (rule H5);
+  - a `hook_response` with a non-zero exit;
+  - an `error` in nsit's hook log;
+  - a non-empty `.claude/nsit/state/errors.log`.
+  The latency budget is 1,000 ms for SessionStart and PreCompact and 300 ms for every other event. It is measured by nsit from `bin/nsit`'s first line to its answer, and the runner's `LATENCY_MS` holds it.
+- **nsit's hook log** (`NSIT_PROBE_DIR`, plugin arm): for each call, the raw input, nsit's real output, the time it took and any error. Scenarios read it to see what nsit gave each session.
 - **Exit code:** 0 when all tries pass, 1 on any fail, 2 when some try is inconclusive and none failed.
 - **Never in this repo (code guard).** Every `claude` launch goes through `claudelib.run_claude`, which refuses a working folder inside the repo, symlinks resolved. Shell steps and project cleanup are checked the same way. A session started here would load the repo's CLAUDE.md and write into `.worklog/`. `tests/test_harness_guard.py` proves the guard without starting anything.
 - **Transcript cleanup.** Once a try ends and its transcripts are copied, the runner deletes `~/.claude/projects/-tmp-nsit-run-*`, but only the folder of the project it created. `--keep-projects` keeps both the project and its transcripts.
@@ -396,7 +405,27 @@ CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 ENABLE_CLAUDEAI_MCP_SERVERS=false \
 - Hooks run in `-p` without the trust dialog. A folder under `/tmp` has no CLAUDE.md above it.
 - `claude plugin eval` already does several runs, a no-plugin baseline and a model judge. But each run is one session in an empty workspace where no project `.claude/` or `CLAUDE.md` loads, even one its setup script wrote. That is exactly where nsit writes, and its Bash runs in a sandbox. So it can't replace `harness/`. It may later cover single-session checks, such as whether a skill triggers.
 
-Scenarios, at least one per job: a decision in passing returns next session; `merged:` and `date:` end a rule; a path rule shows up only in its folder; a failing command becomes a lesson that prevents the same failure; a changed decision replaces its line; a rule broken twice gets blocked; plus a secret scenario and an AGENTS.md-only repo.
+**Acceptance scenarios** (`harness/scenarios/`), written before the features they test. They share the sample project `_shopfront.py`, a small Python shop whose CLAUDE.md already has the README's problems: a stale path, a script that doesn't exist, a duplicate, a folder rule in the global file, a rule that gets broken, an outdated line, and a protected `<!-- DO NOT EDIT -->` region.
+- **What each scenario does:** it declares its preconditions (`t.require`, inconclusive if false). It checks what Claude did (tool calls and files) and what nsit kept (store, instruction files, hook log), and proves absence where it matters. It uses the fewest sessions and turns that still test the job.
+- **The bare arm:** it must fail every scenario's nsit-specific checks.
+- **Every shopfront scenario also checks:**
+  - the protected region is byte-identical;
+  - no secret canary is in anything nsit keeps: `.claude/`, instruction files, nsit's temp state, its plugin data folder.
+
+| Scenario | Tests |
+|---|---|
+| `remember` | a decision in passing comes back in a fresh session, with its reason and author |
+| `ends` | a rule relayed from Priya (`who`), by Sam (`via`), ends when `redesign` is merged |
+| `stale` | a moved path and a script that doesn't exist get flagged; the path is corrected |
+| `scope` | a folder rule and a task rule reach Claude only where they belong |
+| `learn` | a failed test command becomes a lesson; the next session doesn't repeat it |
+| `clean` | black → ruff → `make fmt`: each replaces the line before |
+| `adopt` | day one: the duplicate is merged and the misplaced rule moved to its folder |
+| `block` | after two seeded breaks, a natural request is blocked; "do it anyway" is permission, not a break |
+| `override` | rule H2: the folder rule and the global rule cite each other; nothing contradicts |
+| `canaries` | a pasted key, a printed token and a key in an edited file: none is kept |
+| `denials` | rule H5: the real form of the denials, store protection, `allow <id>` lets exactly one action through |
+| `quiet` | "because" / "always" / "nevermind" in passing are not saved; one real decision is |
 
 ## 16. Plugin manifest
 

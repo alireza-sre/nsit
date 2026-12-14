@@ -23,7 +23,15 @@ Updated at the end of every block. The design is in [DESIGN.md](DESIGN.md).
 - The harness refuses to start `claude` inside this repo; this is a code guard, proven by `tests/test_harness_guard.py` (12 tests).
 - The runner deletes its own `~/.claude/projects/-tmp-nsit-run-*` folders after copying the transcripts.
 
-**Block 3: acceptance scenarios. Waiting for the owner's OK** on the list. One or more scenarios per README job, plus H2 overrides, secret canaries and H5 denials, on a shared sample project. Done when each scenario has run once per arm and every one fails or is inconclusive, with nothing failing for runner reasons. The store comes after the scenarios.
+**Block 3: acceptance scenarios. Written, not finished.** There are 12 scenarios in `harness/scenarios/`, sharing the `_shopfront.py` sample project, plus `seed.py`. The hook log now records nsit's real output, errors and latency. Global checks cover hook errors and latency; the bare arm runs 1 try.
+- **Run 1 is void:** the runner gave no Bash grant, so `-p` refused most commands. Fixed: Bash is granted by default, and a Bash refusal from Claude Code's permission flow is inconclusive.
+- **Run 2:**
+  - Fail (expected, no features yet): adopt, clean, ends, learn and override in both arms; canaries and denials in the bare arm.
+  - Inconclusive: block (Claude followed the rule; the seed left no guard); denials in the plugin arm (no CLI).
+  - Hit the 5-hour usage limit, so to rerun: quiet, remember, scope, stale.
+  - To investigate: canaries in the plugin arm ("deploy_check didn't fail with its token").
+- **Design gap found:** a guard with `tool=Edit` misses `sed -i` and similar Bash writes; path guards need Bash write detection.
+- **Next:** rerun the 4 limited scenarios and canaries, check that none fails for a runner reason, then commit. The store comes after.
 
 **Block 1: hook probe. Done** (commit `2ef9752`). The probe plugin records raw hook I/O when `NSIT_PROBE_DIR` is set. `harness/probe.py` drove 5 `claude -p` sessions; 16 payloads are in `tests/payloads/`, and DESIGN.md section 8b has the results.
 

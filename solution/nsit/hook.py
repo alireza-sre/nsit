@@ -1,12 +1,13 @@
 """`nsit hook`: the single entry point for every Claude Code hook event.
 
-For now it only has a probe mode, used to learn what Claude Code really sends and accepts:
+No features yet: `_answer` gives no output for any event. Test switches:
 
-- NSIT_PROBE_DIR=<dir>   record each call (raw stdin, what was printed, a few env facts) to <dir>.
-- NSIT_PROBE_EMIT=<file> a JSON file of test answers per event (see harness/probe.py).
+- NSIT_PROBE_DIR=<dir>   log each call to <dir>: raw stdin, what nsit printed, the time it took
+                         (`elapsed_ms`, from bin/nsit's first line), and any error (type and line only).
+                         The harness reads this log to check what nsit gave each event, hook errors and latency.
+- NSIT_PROBE_EMIT=<file> answer with test outputs from a JSON file instead (see harness/probe.py).
 
-Without NSIT_PROBE_DIR the hook reads its input and exits 0 without printing anything.
-It never fails: every error is reported on stderr as type and line only, and the exit code is 0.
+It never fails: an error goes to stderr as type and line only, and the exit code is always 0.
 """
 import json
 import os
@@ -24,25 +25,25 @@ _ENV_VALUES = (
 )
 
 
-def run():
+def run(t0=None):
+    t0 = t0 if t0 is not None else time.perf_counter()
     raw = sys.stdin.buffer.read().decode("utf-8", "replace")
+    probe_dir = os.environ.get("NSIT_PROBE_DIR")
+    event, text, error = "unparsed", None, None
     try:
-        probe_dir = os.environ.get("NSIT_PROBE_DIR")
-        if not probe_dir:
-            return 0
-        os.makedirs(probe_dir, exist_ok=True)
         try:
             data = json.loads(raw)
         except ValueError:
             data = None
-        event = data.get("hook_event_name", "unknown") if isinstance(data, dict) else "unparsed"
-        out = _probe_answer(event, data, raw, probe_dir)
-        text = None
+        if isinstance(data, dict):
+            event = data.get("hook_event_name", "unknown")
+        out = _probe_answer(event, data, raw, probe_dir) if probe_dir else None
+        if out is None:
+            out = _answer(event, data)
         if isinstance(out, (dict, list)):
             text = json.dumps(out)
         elif isinstance(out, str):
             text = out
-        _record(probe_dir, event, raw, text)
         if text is not None:
             sys.stdout.write(text)
             sys.stdout.flush()
@@ -50,9 +51,20 @@ def run():
         tb = exc.__traceback__
         while tb is not None and tb.tb_next is not None:
             tb = tb.tb_next
-        line = tb.tb_lineno if tb is not None else 0
-        sys.stderr.write("nsit hook error: %s at line %d\n" % (type(exc).__name__, line))
+        error = "%s at line %d" % (type(exc).__name__, tb.tb_lineno if tb is not None else 0)
+        sys.stderr.write("nsit hook error: %s\n" % error)
+    if probe_dir:
+        elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
+        try:
+            _record(probe_dir, event, raw, text, error, elapsed_ms)
+        except Exception as exc:
+            sys.stderr.write("nsit hook error: probe log: %s\n" % type(exc).__name__)
     return 0
+
+
+def _answer(event, data):
+    """nsit's real answer to one event. No features yet: nothing to say."""
+    return None
 
 
 def _get(data, path):
@@ -83,6 +95,7 @@ def _probe_answer(event, data, raw, probe_dir):
     spec_path = os.environ.get("NSIT_PROBE_EMIT")
     if not spec_path or not os.path.exists(spec_path):
         return None
+    os.makedirs(probe_dir, exist_ok=True)
     with open(spec_path, encoding="utf-8") as fh:
         spec = json.load(fh)
     for i, rule in enumerate(spec.get(event) or []):
@@ -102,7 +115,7 @@ def _probe_answer(event, data, raw, probe_dir):
     return None
 
 
-def _record(probe_dir, event, raw, text):
+def _record(probe_dir, event, raw, text, error=None, elapsed_ms=None):
     os.makedirs(probe_dir, exist_ok=True)
     path_entries = os.environ.get("PATH", "").split(os.pathsep)
     root = os.environ.get("CLAUDE_PLUGIN_ROOT", "")
@@ -116,6 +129,8 @@ def _record(probe_dir, event, raw, text):
         "path_has_plugin_bin": bool(root) and os.path.join(root, "bin") in path_entries,
         "stdin_raw": raw,
         "stdout": text,
+        "error": error,
+        "elapsed_ms": elapsed_ms,
     }
     name = "%d-%d-%s.json" % (time.time_ns(), os.getpid(), event)
     with open(os.path.join(probe_dir, name), "w", encoding="utf-8") as fh:

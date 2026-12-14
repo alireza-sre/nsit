@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """nsit command-line entry point. Puts the plugin root on sys.path and runs nsit.cli."""
-import os
-import sys
+import time
+
+_T0 = time.perf_counter()  # hook latency is measured from here
+
+import os  # noqa: E402
+import sys  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 
 from nsit.cli import main  # noqa: E402
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main(sys.argv[1:], t0=_T0))
