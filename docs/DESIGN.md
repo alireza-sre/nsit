@@ -1,0 +1,290 @@
+# nsit: design
+
+nsit ("never say it twice") is a Claude Code plugin that gives Claude a project memory. It keeps what was agreed and why, ends a rule when its condition is met, brings each rule up only where it belongs, turns failures into lessons, keeps the instruction files short, and blocks a rule that keeps getting broken.
+
+Status: design only, no code yet. Checked against the Claude Code docs on 2026-12-14 (Claude Code 2.1.346): [hooks reference](https://code.claude.com/docs/en/hooks), [plugins reference](https://code.claude.com/docs/en/plugins-reference), [plugin components](https://code.claude.com/docs/en/plugins/components), [skills](https://code.claude.com/docs/en/skills), [headless mode](https://code.claude.com/docs/en/headless), [memory](https://code.claude.com/docs/en/memory), [permission modes](https://code.claude.com/docs/en/permission-modes), [plugin evals](https://code.claude.com/docs/en/plugin-evals). **Docs:** marks a place where the docs correct or sharpen the original brief. Section 17 lists them all. Open questions are in [PROGRESS.md](PROGRESS.md).
+
+## 1. The six jobs
+
+| Job (README) | How nsit does it |
+|---|---|
+| Remember what was agreed, and why | UserPromptSubmit spots decision and correction cues. Claude saves the record with `nsit remember` (who, when, why, quote). The next session gets it back through the CLAUDE.md block, a rules file or a hook. Stop nudges once if a cue went unrecorded. |
+| Know when a rule stops applying | Each record can have an `ends` condition, checked at SessionStart and after git and file-changing commands. `anchors` mark a record stale when the code it names has moved. |
+| Apply a rule only where it belongs | `scope` decides where a record goes: global → CLAUDE.md block, paths → `.claude/rules/nsit-<area>.md`, tasks → UserPromptSubmit, commands → PreToolUse. |
+| Learn from what went wrong | A failed Bash command followed by a working variant → Claude is asked to save a `lesson` (origin `observed`). |
+| Keep the instructions clean | One active record per `slot`: a new record in a used slot supersedes the old one. Generated files are rebuilt from the log. The block holds at most 30 lines. `audit` finds duplicates and contradictions. |
+| Stop a rule being broken again | A record can carry a `guard`: remind → bump → block, one level up per break. |
+
+## 2. Ground rules
+
+- **Engine:** one CLI, Python 3.15 standard library only. Every hook calls it.
+- **No model calls** by the plugin: no `prompt` or `agent` hooks, no API calls. Hooks detect and deliver; the main Claude session writes every record through the CLI.
+- **No network calls.** Git checks use local refs only; nsit never runs `git fetch`.
+- **Fail open:** every hook catches every error, logs it without the input text and exits 0, printing nothing on stdout after an error.
+- **Secrets:** every saved string goes through one `redact()`. Raw prompts, tool output and transcripts are never saved. The plugin never opens `.env*` files. A secret kept between sessions is a hard failure (section 14).
+- **Lazy:** nothing is written into the project until the first record is saved.
+- **Off switch:** `.claude/nsit/OFF` makes every hook exit 0 at once, silently. `nsit off` / `nsit on` toggle it.
+
+## 3. Files
+
+The plugin, in `solution/`:
+
+```
+solution/
+├── .claude-plugin/plugin.json   name "nsit" (also in .claude-plugin/marketplace.json)
+├── hooks/hooks.json             every event → python3 ${CLAUDE_PLUGIN_ROOT}/bin/nsit hook
+├── bin/nsit                     executable, #!/usr/bin/env python3; puts solution/ on sys.path, calls nsit.cli.main()
+├── nsit/                        package: cli, hooks, store, records, render, checks, guards, cues, redact
+└── skills/{remember,why,forget,audit}/SKILL.md
+```
+
+Also in this repo, not shipped: `tests/` (pytest), `harness/` (multi-session runs), `docs/`.
+
+**Docs:** `bin/` at the plugin root is on the Bash tool's `PATH` while the plugin is enabled, after the user's own entries, so Claude can run `nsit` as a bare command. The plugin path variables (`CLAUDE_PLUGIN_ROOT` and the rest) are *not* in the Bash tool's environment; skill bodies get `${CLAUDE_PLUGIN_ROOT}` substituted inline, and hooks know it from their own environment.
+
+In the project, created at the first record:
+
+```
+CLAUDE.md                        managed block between <!-- nsit:begin --> and <!-- nsit:end -->
+.claude/rules/nsit-<area>.md     path-scoped records, with paths: frontmatter
+.claude/nsit/events.jsonl        source of truth, append-only
+.claude/nsit/RECORDS.md          generated ledger of every record, active and ended
+.claude/nsit/.gitignore          "state/"
+.claude/nsit/.gitattributes      events.jsonl and RECORDS.md merge=union
+.claude/nsit/state/              session state, lock, load log, error log (gitignored)
+.claude/nsit/OFF                 present = plugin off
+```
+
+**Docs:** `.claude/` is a protected path: Claude's own Write and Edit to it always prompt (or are denied in `dontAsk`). nsit writes there only from its own processes (hooks and the CLI), never through Claude's file tools, so this costs no prompts.
+
+## 4. Engine
+
+- **Hook command**, exec form, one entry per event in `hooks/hooks.json`:
+  `{"type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/bin/nsit", "hook"], "timeout": 5}`.
+  **Docs:** exec form (`args` set) is the recommended form for path placeholders: each element is one argument, no quoting. The brief's shell form `python3 "${CLAUDE_PLUGIN_ROOT}/bin/nsit" hook` works too.
+- `nsit hook` reads one JSON object from stdin and dispatches on `hook_event_name`. It prints at most one JSON object on stdout and nothing else. **Docs:** any other text on stdout turns the output into plain text or a parse failure, and the JSON is lost.
+- Always exit 0; decisions travel as JSON (`permissionDecision: "deny"`), never as exit 2.
+- Errors: exception class and `file:line` go to stderr, which only `claude --debug` shows, and to `state/errors.log` once the store exists. Never the input text.
+- Not `onFailure: "block"`: a missing `python3` would then block every tool call. Fail open.
+- **Timeouts:** set on every hook (5 s; 10 s for SessionStart and PostToolUse). **Docs:** the defaults are 30 s for UserPromptSubmit and 600 s for the others, and a stuck hook stalls the session.
+- **Project root**, the same rule for hooks and CLI: start at `$CLAUDE_PROJECT_DIR` (hooks) or the current directory (CLI). Take the nearest ancestor that holds `.claude/nsit/`; else the git top level; else the start directory. A `--root` flag overrides it for the CLI.
+- **Locking:** **Docs:** hooks for parallel tool calls run concurrently. Every write to the store takes `fcntl.flock` on `state/lock`. Each event is one `write()` of one line with `O_APPEND`.
+- **Speed:** PreToolUse runs before every matched tool call. Its fast path is: OFF file? no store? → exit at once, importing only `json`, `os` and `sys`.
+- **Python 3.15:** the macOS Command Line Tools ship 3.15; this machine has a newer one. Tests run on 3.15 too: no `match`, no `X | Y` types at runtime.
+
+## 5. Store
+
+`.claude/nsit/events.jsonl` is append-only, one JSON event per line:
+
+```json
+{"v":1,"op":"add","id":"r3f9a1c","at":"2026-12-14T10:02:11Z","session":"…","record":{"kind":"decision", …}}
+{"v":1,"op":"set","id":"r3f9a1c","at":"2026-12-20T08:00:00Z","session":"…","fields":{"status":"ended","reason":"merged:redesign"}}
+```
+
+- Current records = replay of the file. Replay tolerates a `set` that comes before its `add` (lines from a union merge), keeps fields it doesn't know, and skips a broken line. SessionStart reports broken lines and rewrites the generated files ("repaired").
+- `.gitattributes` sets `merge=union` so two branches that both append don't conflict.
+- Counters that change on every use, such as how often a rule loads, stay in `state/`, not in the log. A guard's breaks and level go in the log, because escalation must survive across sessions.
+- **Session state** lives in `.claude/nsit/state/<session_id>.json`: cue flags, guard attempts and allowances, recent failed-command signatures. It holds no prompt or output text. Only the hooks write it; files older than 7 days are removed at SessionStart.
+- **Before the first record** there is no `.claude/nsit/`, so the hooks keep the little session state they need (pending cue flags) in the system temp directory (`$TMPDIR/nsit-<uid>/`), keyed by session id. This keeps "nothing until the first record" true.
+- The Stop hook knows a cue was recorded by finding a record with this session's id in the store, so the CLI never has to touch session state.
+
+## 6. Records
+
+| Field | Value |
+|---|---|
+| `id` | `r` + 6 hex characters |
+| `kind` | `decision` \| `rule` \| `lesson` \| `fact` |
+| `slot` | `area.topic`, e.g. `ui.checkout-page`. One active record per slot; `area` names the rules file |
+| `text` | one line, the instruction itself |
+| `why` | required. `"not stated"` when nobody said why; never invented |
+| `who` | the person's git `user.name` for origin `user`; `claude` for origin `agent` |
+| `when` | ISO date of the add |
+| `session` | session id the record was saved in |
+| `origin` | `user` (said by the person) \| `agent` (Claude proposed, person agreed) \| `observed` (from a failure) \| `adopted` (from a hand-written CLAUDE.md line) |
+| `quote` | optional, at most 200 characters of the person's words, chosen by Claude, redacted. Never the whole prompt |
+| `scope` | list of: `global` \| `paths:<glob>,…` \| `tasks:<keyword>,…` \| `commands:<pattern>,…` |
+| `ends` | optional: `merged:<branch>` \| `tag:<glob>` \| `date:YYYY-MM-DD` \| `gone:<path>` \| `exists:<path>` |
+| `anchors` | optional list: `path` or `path#text`. The code the record is about |
+| `guard` | optional: `tool` (Bash, Edit, Write, NotebookEdit), `path` glob or `cmd` pattern, `level` (remind, bump, block), `breaks` |
+| `status` | `active` \| `ended` \| `stale` \| `superseded`, with `reason` |
+| `supersedes` / `superseded_by` | record ids |
+| `location` | for `adopted`: file and the line's text |
+
+### End conditions and staleness
+
+| `ends` | True when |
+|---|---|
+| `merged:<branch>` | the tip of `<branch>` (local, or `origin/<branch>` as last fetched) is an ancestor of the default branch (`origin/HEAD`, else `main`, else `master`). A squash or rebase merge doesn't show up this way (PROGRESS, open question) |
+| `tag:<glob>` | `git tag --list <glob>` prints something |
+| `date:YYYY-MM-DD` | today, local time, is that date or later |
+| `gone:<path>` / `exists:<path>` | the path is missing / present. nsit only checks whether it exists, never reads it |
+
+When nsit checks: at every SessionStart; in PostToolUse after `git merge|pull|rebase|tag|checkout|switch|branch|reset|rm`; `gone:` and `exists:` also after Write and after `rm` or `mv` in Bash. When a condition is met: a `set` event with status `ended`, the generated files rebuilt, and a notice (section 13).
+
+**Anchors:** a record goes `stale` when an anchored path is gone or its `#text` no longer occurs in the file. Stale records aren't delivered as rules. The SessionStart brief lists them so Claude can confirm, update or forget them.
+
+## 7. Generated output
+
+**CLAUDE.md block.** Global records, one line each, at most 30 lines:
+`- Use pnpm, not npm. Why: CI caches pnpm. (Alex, 2026-12-01, until merged:ci-rework) [r3f9a1c]`
+
+- Which file: `./CLAUDE.md` if it exists, else `./.claude/CLAUDE.md` if that exists, else a new `./CLAUDE.md`. **Docs:** both are project instructions.
+- **Docs (AGENTS.md):** Claude Code reads `AGENTS.md` only when there is no `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md` in the working directory or above. A new `CLAUDE.md` in a repo that only has `AGENTS.md` would silently switch `AGENTS.md` off, so a CLAUDE.md that nsit creates there starts with the line `@AGENTS.md`.
+- **Docs:** block-level HTML comments are stripped before CLAUDE.md reaches Claude, so the markers cost no context. Project-root CLAUDE.md is re-read after compaction, so the block survives `/compact`.
+- nsit rewrites only the bytes between its own markers. With no markers it appends the block at the end of the file. With duplicated markers or merge-conflict lines inside the block it rebuilds the block and says so ("repaired"). It never changes any other line, so nothing inside an HTML-comment-marked region such as `<!-- DO NOT EDIT -->` is touched.
+- A hand-written line that a record replaces (an `adopted` record that is superseded or ended) is not edited by the CLI. nsit asks Claude to make the change with its Edit tool, so the person sees the diff and accepts it.
+- Order: guarded records first, then by recency. What doesn't fit in 30 lines is reported by `audit` and named in the SessionStart brief (PROGRESS, open question).
+
+**Rules files.** `.claude/rules/nsit-<area>.md`, one per area and set of globs, with `paths:` frontmatter, a heading, and one line per record in the same format.
+- **Docs:** a path-scoped rule loads when Claude uses Read, Write or Edit on a matching file, or `cat`/`head` on one file. Grep, Glob and other Bash commands don't load it. Patterns are relative to the project root. After compaction the rule is gone until the next matching access. Rules load only when `project` is among `--setting-sources`; try-plugin passes `project,local`.
+- Gap this leaves: a Write that creates a new matching file gets the rule only after the write. So PreToolUse on Write and Edit adds the matching path records as context when the InstructionsLoaded log shows the rules file hasn't loaded this session.
+
+**RECORDS.md.** Every record, grouped by status, with all fields. It isn't under `rules/` and isn't a CLAUDE.md, so it never loads into context by itself.
+
+### Where each scope reaches Claude
+
+| Scope | Delivered by | When |
+|---|---|---|
+| global | CLAUDE.md block | session start, and again after compaction |
+| paths | `.claude/rules/nsit-<area>.md` | first Read/Write/Edit of a matching file; PreToolUse as a fallback |
+| tasks | UserPromptSubmit `additionalContext` | prompts whose words match the record's task keywords (at most 5 records) |
+| commands | PreToolUse `additionalContext` on Bash | before a matching command; Claude sees it with the result |
+| ended, stale, superseded | RECORDS.md only | never delivered |
+
+## 8. Hooks
+
+| Event | Matcher | What nsit does | Output |
+|---|---|---|---|
+| SessionStart | all sources: `startup`, `resume`, `clear`, `compact` | check ends and anchors, rebuild the generated files, clean old state, brief Claude | `additionalContext`, `systemMessage` |
+| UserPromptSubmit | (none) | spot decision, correction and allow cues; add the task-matched records | `additionalContext` |
+| PreToolUse | `Bash\|Edit\|Write\|NotebookEdit` | approve nsit's own CLI calls, protect the store, apply guards, add command and path context | `permissionDecision`, `additionalContext`, `systemMessage` |
+| PostToolUse | `Bash\|Edit\|Write\|NotebookEdit` | count a break; re-check ends after git or file changes; spot a fix that follows a failure; "saved" notice after a CLI call | `additionalContext`, `systemMessage` |
+| PostToolUseFailure | `Bash` | remember the failed command's signature (redacted program and subcommand, exit code) | none |
+| InstructionsLoaded | (all) | log which nsit files loaded, and why | none (async) |
+| Stop | (none) | one nudge if a cue went unrecorded | `additionalContext` |
+| PreCompact | (all) | ask the summary to keep this session's decisions and the task and command records used | plain stdout |
+
+**Docs** notes per event:
+- **SessionStart** also fires with source `compact` after compaction, and its context is added to the compacted conversation, so it re-adds task and command context that compaction would drop. The docs don't say whether CLAUDE.md is read before or after SessionStart hooks run. A rebuild at SessionStart may only reach the *next* session, so the brief names every record that ended or changed since the last session ("r3f9a1c ended: redesign merged"). The harness must check this.
+- **UserPromptSubmit** also fires for scheduled tasks, `/loop` turns, background subagents reporting back, and messages from other sessions. Pasted text arrives expanded between `<pasted_content …>` lines. nsit takes cues only from the person's own typed text: never from inside a pasted block, never from those automatic turns.
+- **PreToolUse**, **PostToolUse** and the rest also fire inside subagents (`agent_id` set). Guards and command context apply there too.
+- **PostToolUseFailure** fires when a Bash command exits non-zero: `error` starts with `Exit code N`. It doesn't fire for permission denials.
+- **InstructionsLoaded** runs asynchronously and Claude Code discards its output. It is for logging only (`load_reason`, `globs`, `file_path`). nsit logs its own files only, and only once the store exists.
+- **Stop:** both `additionalContext` and `decision: "block"` make Claude keep working. nsit nudges at most once per cue, never when `stop_hook_active` is true, and the nudge says Claude may ignore it if no decision was made. **Docs:** Claude Code allows 8 Stop continuations in a row.
+- **PreCompact:** plain stdout becomes instructions for the summary (at most 10,000 characters). `systemMessage` is discarded there.
+- **All context text** reaches Claude as a system reminder. **Docs:** write it as facts ("Project record r3f9a1c (decision, Alex, 2026-12-01): …"), not as commands from outside the conversation, which can trigger Claude's prompt-injection defenses. The cap is 10,000 characters per field; nsit keeps each injection under about 1,500.
+
+### Cues and lessons
+
+- **Decision and correction cues** are regular expressions over the person's typed text, such as "from now on", "always", "never", "let's go with", "leave … alone until", "no, use …", "actually", "because". On a match the hook adds a short note with the exact `nsit remember` command (absolute path, session id), and stores only the cue kind and time.
+- **Lessons:** PostToolUseFailure stores the failing command's signature. When a later Bash command with the same program and subcommand succeeds, PostToolUse tells Claude what failed and what worked, and asks it to save a lesson (scope `commands:<program>`) if that shows how the project works. The same signature failing in two sessions earns a stronger note (README extension: "a command that keeps failing").
+
+## 9. Guards
+
+A guard sits on a record and matches a tool call by `tool` plus a `path` glob (Edit, Write, NotebookEdit) or a `cmd` pattern (Bash, checked against each subcommand split on `&&`, `||`, `;` and `|`).
+
+| Level | PreToolUse answer |
+|---|---|
+| remind | **no permission decision**, plus `additionalContext` for Claude and a `systemMessage` for the person |
+| bump | first matching try in the session: `deny`, with the reason. A retry: no decision, plus the warning |
+| block | `deny` every time, unless a one-shot allowance exists |
+
+- **Docs:** `permissionDecision: "allow"` skips the person's permission prompt. "Remind = allow + warning" therefore means *no decision*, which leaves the normal permission flow in place, not `allow`.
+- **Docs:** a hook's `deny` holds in every permission mode, including `bypassPermissions`. Across hooks, `deny` beats `defer`, `ask` and `allow`.
+- **A break** is a guarded call that actually ran: PostToolUse or PostToolUseFailure arrives for the same `tool_use_id` after nsit let it through. Each break appends a `set` event: `breaks + 1`, and the level moves up one. A permission prompt the person declined is not a break, because no PostToolUse follows.
+- **`nsit allow <id>`** lets one matching action through in this session. It counts only if the person's own prompt in the current turn contains `allow <id>`; UserPromptSubmit records that. The block message tells the person that phrase. Claude calling the CLI on its own is not consent, and the hook never auto-approves `allow`.
+
+## 10. nsit's own CLI calls
+
+PreToolUse returns `permissionDecision: "allow"` for a Bash call only when all of these hold:
+
+1. The command is one line, and `shlex.split` gives either `python3 <root>/bin/nsit <sub> …` or `nsit <sub> …`. `<root>` must equal the hook's own `CLAUDE_PLUGIN_ROOT` (compared after `realpath`), so no other file named `bin/nsit` gets approved.
+2. There is no leading `VAR=value`: `PYTHONPATH=… python3 …` would run other code.
+3. It contains none of `;` `&` `|` `<` `>`, backtick, `$` or a newline, quoted or not. `$` and backticks still expand inside double quotes, and `$VAR` would put environment values, secrets included, into a record.
+4. `<sub>` is one of `remember`, `why`, `list`, `forget`, `end`, `audit`, `sync`. `allow`, `off`, `on` and anything unknown go to the normal permission prompt.
+5. The call doesn't end, forget or supersede a record that carries a guard. Otherwise Claude could remove a guard to get past it. Those calls go to the normal permission prompt, and the CLI also asks for the person's consent, as for `allow`.
+
+Anything else gets no decision (the normal permission flow), never a deny.
+
+Skills also list `allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/bin/nsit" *)`. **Docs:** that variable is substituted in plugin skills, but the grant ends with the turn, so the hook approval is still needed for calls Claude makes after a hook note. The real gate for `allow` and `off` is in the CLI, which checks for the person's consent (section 9).
+
+**Store protection** (PreToolUse): deny Write and Edit to `.claude/nsit/**` and `.claude/rules/nsit-*.md`, and any Edit or Write of CLAUDE.md that changes the bytes between the nsit markers. The reason names the CLI command to use instead. Bash commands that name `.claude/nsit/` or an `nsit-` rules file and write (`rm`, `mv`, `cp`, `touch`, `>`, `sed -i`, `tee`, `truncate`, `git checkout --`, `git rm`) get the same deny. That check is best effort.
+
+## 11. CLI
+
+`nsit hook | remember | why | list | forget | end | audit | sync | allow | off | on`
+
+- `remember --kind --slot --text --why [--quote] [--scope …] [--ends …] [--anchor …] [--guard …] [--origin] [--session] [--root]`: adds a record. If the slot is in use, the old record is superseded.
+- `why <id|words>`: a record with its reason, who, when and quote. `list [--all]`.
+- `forget <id>`: status `ended`, reason `forgotten`. `end <id> --reason`.
+- `audit`: duplicates, active records that contradict each other, stale anchors, overflow, a secret scan of the store, rules files that never loaded, hand-written CLAUDE.md lines worth adopting.
+- `sync`: run the checks and rebuild the generated files (what SessionStart does).
+- The first line of output is always `nsit: <verb> <id> …`; PostToolUse reads it for the notice.
+
+## 12. Skills
+
+`/nsit:remember`, `/nsit:why`, `/nsit:forget`, `/nsit:audit`. **Docs:** plugin skills are namespaced `/<plugin>:<skill>`; the bare `/remember` also works while no other command uses that name. Each `SKILL.md` has a description that triggers on natural phrasing ("remember that…", "why do we…", "forget the rule about…"), and a body that gives the exact command with `${CLAUDE_PLUGIN_ROOT}` and `${CLAUDE_SESSION_ID}`, both substituted by Claude Code. `remember` also says how to choose `kind`, `slot`, `scope` and `ends`, and that `why` must be what was said, or `"not stated"`.
+
+## 13. Visible notices
+
+**Docs:** confirmed. `systemMessage` is a "warning message shown to the user". Limits:
+- Claude Code discards it on InstructionsLoaded, PreCompact, PostCompact, SessionEnd, Setup and Notification, and doesn't show it for async hooks.
+- In `-p` runs it arrives in `--output-format stream-json`, which is where the harness reads it.
+
+| Notice | Comes from |
+|---|---|
+| `nsit: saved decision r3f9a1c "Use pnpm, not npm" → CLAUDE.md` | PostToolUse on the CLI's Bash call. The CLI's own stdout reaches Claude, not the person, so the hook turns the CLI's first line into the notice |
+| `nsit: ended r3f9a1c (redesign merged)` / `stale` / `repaired CLAUDE.md block` | SessionStart, or PostToolUse after a git or file command |
+| `nsit: blocked by r7c2e10 (…). To allow it once, say "allow r7c2e10".` / bumped / reminded | PreToolUse |
+
+## 14. Secrets
+
+- `redact()` runs on every string before it is written anywhere: events, generated files, state, logs. It runs again when rendering, so a pattern added later also cleans old text in the outputs.
+- Patterns: everything `./check` looks for (`sk-`/`sk-ant-`, GitHub, npm, AWS, Slack, private keys, URL credentials, Bearer), plus JWTs, `key|token|secret|password = value` assignments, and long high-entropy strings next to those words.
+- Never saved: prompts, tool output, transcripts. nsit never opens `transcript_path`. Session state holds flags, ids, times and redacted command signatures.
+- The plugin never opens a file whose name starts with `.env`; `exists:` and `gone:` only check that the path exists.
+- Tests push secrets in through every door (prompt, command line, error output, CLI arguments, quote) and assert that none reach any file under `.claude/`, CLAUDE.md, the temp state or the logs.
+
+## 15. Tests
+
+**`tests/` (pytest), on Python 3.15 and current:** units (replay, redact, render, ends, guards, approval parser, cue regexes) and hook runs on recorded stdin inputs for every event, asserting the stdout JSON and the files written.
+
+**`harness/` (stdlib Python):** scenarios of several sessions, each in a fresh `mktemp -d` folder with a scripted fixture repo, 3 tries each, with and without the plugin, then a model judge. Every session runs under try-plugin's conditions plus what `-p` needs:
+
+```
+env -u CLAUDE_CODE_PLUGIN_DIRS CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 ENABLE_CLAUDEAI_MCP_SERVERS=false \
+  claude -p "<prompt>" --setting-sources project,local --plugin-dir "<abs>/solution" \
+  --output-format stream-json --verbose --permission-mode acceptEdits [--allowedTools "…"] [--resume <id>]
+```
+
+The no-plugin arm drops `--plugin-dir`. The judge is a separate `claude -p` call in an empty folder, given a rubric, the final replies and the files. Every run is a real model call on the user's own plan.
+
+**Docs:**
+- Never `--bare`: it skips the hooks of a plugin loaded with `--plugin-dir`.
+- `-p` starts in Manual mode, where any call that would prompt is denied, and a hook's `ask` is denied too. The scenario's tools need a permission mode or `--allowedTools`; nsit's CLI has to get through on the hook's own approval.
+- Hooks run in `-p` without the trust dialog. A folder under `/tmp` has no CLAUDE.md above it.
+- `claude plugin eval` already does 3 runs, a no-plugin baseline and a model judge. But each run is one session in a temp workspace where no project `.claude/` or `CLAUDE.md` loads, which is exactly where nsit writes. It can't replace `harness/`. It is still useful for single-session checks, such as whether a skill triggers.
+
+Scenarios, at least one per job: a decision in passing returns next session; `merged:` and `date:` end a rule; a path rule shows up only in its folder; a failing command becomes a lesson that prevents the same failure; a changed decision replaces its line; a rule broken twice gets blocked; plus a secret scenario and an AGENTS.md-only repo.
+
+## 16. Plugin manifest
+
+`solution/.claude-plugin/plugin.json`: `name` `nsit` (kebab-case, not reserved), `version`, `description`, `author`. `.claude-plugin/marketplace.json`: the plugin entry renamed to `nsit` with `source: "./solution"`, and the owner name set by the person. `claude plugin validate solution` must pass (`./check` runs it).
+
+## 17. What the docs changed in the brief
+
+1. Hooks run in exec form (`command: "python3"`, `args: [...]`).
+2. "remind = allow + warning" means *no* permission decision: `allow` would skip the person's permission prompt.
+3. Self-approval also accepts bare `nsit`, because `bin/` is on the Bash PATH. (The other hardening in section 10 isn't from the docs; it closes holes in the brief's rule.)
+4. The plugin path variables are not in the Bash tool's environment: skills use `${CLAUDE_PLUGIN_ROOT}` (substituted), the CLI finds the project root itself.
+5. A new CLAUDE.md in an AGENTS.md-only repo starts with `@AGENTS.md`.
+6. The managed block can live in `./CLAUDE.md` or `./.claude/CLAUDE.md`; HTML comments are stripped from context.
+7. Path rules load only on Read, Write or Edit (or `cat`/`head`) of a matching file and vanish at compaction; PreToolUse covers new files.
+8. `systemMessage` is confirmed, with the limits in section 13. The "saved" notice comes from PostToolUse on the CLI call.
+9. PostToolUse also covers Edit, Write and NotebookEdit, to count breaks of file guards and re-check `exists:` and `gone:`.
+10. SessionStart also runs on `compact`; PreCompact answers with plain stdout.
+11. UserPromptSubmit fires for automatic turns and carries pasted text: cues come only from typed text.
+12. Context is phrased as facts and kept under about 1,500 characters a field.
+13. Explicit short timeouts on every hook.
+14. `.claude/` is a protected path for Claude's own tools, so every store write goes through nsit's processes.
+15. The harness never uses `--bare`, sets a permission mode for `-p`, and reads notices from `stream-json`. `claude plugin eval` can't stand in for it.
