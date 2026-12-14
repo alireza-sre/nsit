@@ -4,18 +4,17 @@ Updated at the end of every block. The design is in [DESIGN.md](DESIGN.md).
 
 ## Current block
 
-**Block 4: store, records and `redact()`. Done.** The base every later job builds on, in `solution/nsit/`:
-- `redact.py`: one `redact()` for every string nsit keeps. It covers `./check`'s patterns (matched exactly), plus Stripe, Google, GitLab, JWT, `password=`-style assignments, random strings near key/token/secret/password, any long random string, and values after `.env*` names (read in memory, never kept). It is idempotent.
-- `records.py`: checks every field. Every record has why, who, when, scope and ends (`replaced` when there's no end condition). Replay survives union merges: a set before its add, broken lines, two current records in one slot.
-- `store.py`: `events.jsonl`, created lazily, with `flock` on `state/lock`. A new record in a used slot replaces the old one, and the add and the supersede go out in one `write()`. Duplicates are refused (the same instruction in the slot, or the same text in another slot). Replacing a guarded record needs consent. A line that still looks secret isn't written.
-- `render.py`: the CLAUDE.md block, `.claude/rules/nsit-<area>.md` and RECORDS.md.
-  - Only the bytes between the markers change. Markers in code or in a closed `DO NOT EDIT` region are ignored. Duplicated, orphaned and conflicted blocks are repaired.
-  - Each file holds at most 45 lines and 10,000 characters. Overflow is left out with a note, and reported.
-  - Regenerating twice writes nothing.
-- CLI: `nsit remember | list | sync`.
-- Tests: 139 unit tests, all passing (`python3 -m unittest discover -s tests`; pytest isn't installed here). They include 8 processes and 6 threads writing at once, a test that fails with locking switched off, and secrets pushed through every CLI argument. No scenario was run.
+**Block 5: `remember`, `scope` and no-false-memories (`quiet`). Done.** Hooks, cues, scoped delivery and single-reminder deduplication, in `solution/nsit/`:
+- `cues.py`: regex decision, correction and consent cues on the person's typed words only (`<pasted_content>`, fenced code blocks and automatic turns excluded; chatter words `"because"`, `"I always …"` and `"nevermind"` excluded).
+- `scope.py`: scoped matching and factual context delivery (<1,500 chars, redacted): `paths:` via `.claude/rules/nsit-<area>.md` + `InstructionsLoaded` load log (rule H3) + `PreToolUse` fallback before first load (bare directory paths normalized to `/**`), `tasks:` via `UserPromptSubmit`, and `commands:` via `PreToolUse` on Bash. Each record is reminded at most once per session context window (cleared on `compact`/`clear`), and `Stop` nudges at most once per unrecorded cue (rules H6, H9).
+- `state.py`: OFF switch (`.claude/nsit/OFF` and `state/OFF`), lazy temp state in `$TMPDIR/nsit-<uid>/` before the first record, `.claude/nsit/state/<session>.json` afterwards, 7-day cleanup, and active-session fallback for Bash CLI calls.
+- `guards.py`, `hook.py`, `cli.py`, `bin/nsit`: all 8 hook events wired (`SessionStart` H1 rebuild + H4 notice handoff, `UserPromptSubmit`, `PreToolUse`, `PostToolUse` saved/changed notice, `InstructionsLoaded`, `Stop`, `PreCompact`), CLI self-approval (section 10), store and `CLAUDE.md` marker protection (rule H5), `nsit why`, and Python version fail-open check.
+- Tests & runs: 149 unit tests passing (`python3 -m unittest discover -s tests`). Scenarios `remember`, `scope` and `quiet` (`plugin` arm, 1 try, `2026-12-14T204223Z-3-scenarios`): **3/3 PASS** (29 s, 54 s, 17 s), 0 hook errors, hook latency 5.6–25.5 ms across 71 calls (budgets: 300 ms / 1,000 ms).
 
-**Next:** the hooks: SessionStart rebuild and brief, cues, ends and anchors, guards. Then the scenarios.
+**Next:** end conditions and staleness (`ends`, `stale`), failure-to-lesson capture (`learn`), supersede/adoption/overrides (`clean`, `adopt`, `override`), and guard escalation (`block`, `denials`, `canaries`).
+
+**Block 4: store, records and `redact()`. Done.** The base every later job builds on, in `solution/nsit/`:
+- `redact.py`, `records.py`, `store.py`, `render.py` and `nsit remember | list | sync` (139 unit tests, concurrent writers, secret-refusal guards, 45-line/10,000-char budget, protected-region preservation).
 
 **Blocks 1–3. Done.**
 - **Hook probe:** 16 payloads in `tests/payloads/`; findings in DESIGN.md section 8b.

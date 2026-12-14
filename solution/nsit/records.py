@@ -134,7 +134,7 @@ def parse_scope(value, names=()):
             if not parts:
                 raise RecordError("scope %s: names nothing" % kind)
             if kind == "paths":
-                parts = [_rel_path(p, "scope path") for p in parts]
+                parts = [x + "**" if x.endswith("/") else x for x in (_rel_path(p, "scope path") for p in parts)]
             elif kind == "tasks":
                 parts = [p.lower() for p in parts]
             if any(len(p) > PATH_MAX for p in parts):

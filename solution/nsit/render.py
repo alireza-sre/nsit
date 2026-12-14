@@ -129,8 +129,8 @@ def _slug(s):
     return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")[:40] or "files"
 
 
-def render_rules(rep, names=()):
-    """{file name: text} for `.claude/rules/`, {file name: overflow ids}, {file name: body lines}."""
+def _group_rule_files(rep):
+    """[(filename, globs_tuple, records_list), ...] for active path-scoped records."""
     groups = {}
     for r in rep.active():
         for globs in R.scopes(r, "paths"):
@@ -138,14 +138,33 @@ def render_rules(rep, names=()):
     per_area = {}
     for (a, globs) in groups:
         per_area.setdefault(a, []).append(globs)
-    files, overflow, sizes = {}, {}, {}
+    taken = set()
+    out = []
     for (a, globs), recs in sorted(groups.items()):
         if len(per_area[a]) == 1:
             name = "nsit-%s.md" % _slug(a)
         else:
             name = "nsit-%s-%s.md" % (_slug(a), _slug(",".join(globs)))
-        if name in files:
+        if name in taken:
             name = name[:-3] + "-" + hashlib.sha1(",".join(globs).encode()).hexdigest()[:6] + ".md"
+        taken.add(name)
+        out.append((name, globs, recs))
+    return out
+
+
+def rule_file_map(rep):
+    """{record_id: set of `.claude/rules/nsit-*.md` basenames that carry the record}."""
+    out = {}
+    for name, _globs, recs in _group_rule_files(rep):
+        for r in recs:
+            out.setdefault(r["id"], set()).add(name)
+    return out
+
+
+def render_rules(rep, names=()):
+    """{file name: text} for `.claude/rules/`, {file name: overflow ids}, {file name: body lines}."""
+    files, overflow, sizes = {}, {}, {}
+    for name, globs, recs in _group_rule_files(rep):
         lines, over = fit(["# Project records for %s (nsit)" % ", ".join(globs), ""],
                           [(r["id"], record_line(r, rep, names)) for r in _order(recs, rep)])
         front = ["---", "paths:"] + ["  - %s" % json.dumps(g) for g in globs] + ["---", GEN_NOTE]

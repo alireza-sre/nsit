@@ -1,4 +1,4 @@
-"""Command-line dispatch: `nsit hook | remember | list | sync | version`.
+"""Command-line dispatch: `nsit hook | remember | why | list | sync | version`.
 
 The first line of every command's output is `nsit: <verb> …` (DESIGN.md section 11); the PostToolUse hook
 will turn it into the notice the person sees. Exit codes: 0 done (a refused duplicate included: nothing
@@ -57,6 +57,10 @@ def _parser():
     r.add_argument("--location", help="for adopted lines: FILE:the line's text")
     r.add_argument("--session", help="session id (default: $CLAUDE_CODE_SESSION_ID)")
 
+    why = with_root(sub.add_parser("why", help="show a record with its reason, author, date and quote"))
+    why.add_argument("query", nargs="+", help="record id (r3f9a1c) or words to search for")
+    why.add_argument("--all", action="store_true", help="search ended and superseded records too")
+
     ls = with_root(sub.add_parser("list", help="current records"))
     ls.add_argument("--all", action="store_true", help="also ended and superseded records")
 
@@ -81,7 +85,8 @@ def _commands(argv):
                   "scope": args.scope, "ends": args.ends, "anchors": args.anchor, "guard": args.guard,
                   "origin": args.origin, "who": args.who, "via": args.via, "overrides": args.overrides,
                   "location": args.location}
-        session = args.session or os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+        from .state import get_active_session
+        session = args.session or os.environ.get("CLAUDE_CODE_SESSION_ID", "") or get_active_session(store.root)
         try:
             res = store.add({k: v for k, v in fields.items() if v not in (None, "", [])}, session=session)
         except NeedsConsent as exc:
@@ -108,6 +113,9 @@ def _commands(argv):
         _report_notes(rpt, rec["id"])
         return 0
 
+    if args.cmd == "why":
+        return _cmd_why(store, " ".join(args.query), include_all=args.all)
+
     if args.cmd == "list":
         rep = store.replay()
         recs = list(rep.records.values()) if args.all else rep.live()
@@ -131,6 +139,53 @@ def _commands(argv):
         _report_notes(rpt)
         return 0
     return 2
+
+
+def _cmd_why(store, query, include_all=False):
+    import re
+    from . import records as R
+
+    q = store.redact(R.one_line(query))
+    if not store.exists():
+        print('nsit: why: no records in this project')
+        return 0
+    rep = store.replay()
+    matches = []
+    if R.ID_RE.fullmatch(q.lower()):
+        rec = rep.get(q.lower())
+        if rec is not None:
+            matches = [rec]
+    else:
+        tokens = [t for t in re.findall(r"[a-z0-9_.-]+", q.lower()) if t]
+        pool = list(rep.records.values()) if include_all else rep.live()
+        if not pool and not include_all:
+            pool = list(rep.records.values())
+        scored = []
+        for r in pool:
+            blob = " ".join(str(r.get(k) or "") for k in ("id", "slot", "text", "why", "who", "via", "quote")).lower()
+            hits = sum(1 for t in tokens if t in blob)
+            if hits:
+                scored.append((1 if hits == len(tokens) else 0, hits, 1 if r.get("status") == "active" else 0, r))
+        scored.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
+        if scored:
+            top_all = [x[3] for x in scored if x[0] == 1]
+            matches = (top_all or [scored[0][3]])[:5]
+    if not matches:
+        print('nsit: why: no matching record for "%s"' % q[:80])
+        return 0
+    print("nsit: why %s" % ", ".join(r["id"] for r in matches))
+    for r in matches:
+        who = r.get("who", R.UNKNOWN) + (" (relayed by %s)" % r["via"] if r.get("via") else "")
+        print("%s [%s] %s · %s" % (r["id"], r.get("status"), r.get("kind"), r.get("slot")))
+        print("  Text:  %s" % r.get("text"))
+        print("  Why:   %s" % r.get("why"))
+        print("  Who:   %s" % who)
+        print("  When:  %s" % r.get("when"))
+        print("  Scope: %s" % ", ".join(r.get("scope") or ["global"]))
+        print("  Ends:  %s" % r.get("ends"))
+        if r.get("quote"):
+            print('  Quote: "%s"' % r.get("quote"))
+    return 0
 
 
 def _report_notes(rpt, rid=None):

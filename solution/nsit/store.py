@@ -91,6 +91,30 @@ def local_today():
     return time.strftime("%Y-%m-%d", time.localtime())
 
 
+def _expand_dir_scopes(root, raw_scope):
+    """Turn bare existing project folder paths in `paths:src/foo` into `paths:src/foo/**`."""
+    items = [raw_scope] if isinstance(raw_scope, str) else list(raw_scope or [])
+    out = []
+    for item in items:
+        s = R.one_line(item)
+        kind, sep, rest = s.partition(":")
+        if sep and kind.strip().lower() == "paths":
+            fixed = []
+            for p in rest.split(","):
+                c = p.strip()
+                clean = c[2:] if c.startswith("./") else c
+                if clean and not clean.endswith("/") and not any(ch in clean for ch in "*?[") \
+                        and ".." not in clean.split("/") and not os.path.isabs(clean) \
+                        and os.path.isdir(os.path.join(root, clean)):
+                    c = clean + "/**"
+                if c:
+                    fixed.append(c)
+            out.append("paths:" + ",".join(fixed) if fixed else s)
+        else:
+            out.append(item)
+    return out
+
+
 def atomic_write(path, data):
     """Replace a file's bytes in one step (temp file + rename), keeping its mode."""
     d = os.path.dirname(path)
@@ -233,6 +257,8 @@ class Store:
         elif origin in ("user", "adopted") and me and not R.one_line(fields.get("via")) \
                 and R.one_line(fields["who"]).casefold() != me.casefold():
             fields["via"] = me  # relayed: someone else decided, the person passed it on
+        if fields.get("scope"):
+            fields["scope"] = _expand_dir_scopes(self.root, fields["scope"])
         rec = R.build(fields, when=self._today(), session=session, names=self.names)  # before any write
         with self.lock():
             rep = self.replay()

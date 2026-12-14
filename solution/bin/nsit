@@ -7,6 +7,10 @@ _T0 = time.perf_counter()  # hook latency is measured from here
 import os  # noqa: E402
 import sys  # noqa: E402
 
+if sys.version_info < (3, 9):
+    sys.stderr.write("nsit: Python 3.9+ required (found %d.%d); skipping\n" % sys.version_info[:2])
+    sys.exit(0)
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 
 from nsit.cli import main  # noqa: E402

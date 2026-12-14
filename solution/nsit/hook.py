@@ -1,20 +1,19 @@
-"""`nsit hook`: the single entry point for every Claude Code hook event.
+"""`nsit hook`: the single entry point for every Claude Code hook event (DESIGN.md sections 4, 8, 8b).
 
-No features yet: `_answer` gives no output for any event. Test switches:
-
+Test switches:
 - NSIT_PROBE_DIR=<dir>   log each call to <dir>: raw stdin, what nsit printed, the time it took
                          (`elapsed_ms`, from bin/nsit's first line), and any error (type and line only).
-                         The harness reads this log to check what nsit gave each event, hook errors and latency.
 - NSIT_PROBE_EMIT=<file> answer with test outputs from a JSON file instead (see harness/probe.py).
 
-It never fails: an error goes to stderr as type and line only, and the exit code is always 0.
+Always exits 0 (fail open): any internal exception is reported on stderr as class and line only, and written
+to `.claude/nsit/state/errors.log` once the store exists, never with the input text.
 """
 import json
 import os
 import sys
 import time
 
-# Environment values worth recording; for every other variable only the name is kept.
+# Environment values worth recording in probe logs; for every other variable only the name is kept.
 _ENV_VALUES = (
     "CLAUDE_PLUGIN_ROOT",
     "CLAUDE_PROJECT_DIR",
@@ -30,6 +29,7 @@ def run(t0=None):
     raw = sys.stdin.buffer.read().decode("utf-8", "replace")
     probe_dir = os.environ.get("NSIT_PROBE_DIR")
     event, text, error = "unparsed", None, None
+    data = None
     try:
         try:
             data = json.loads(raw)
@@ -53,6 +53,12 @@ def run(t0=None):
             tb = tb.tb_next
         error = "%s at line %d" % (type(exc).__name__, tb.tb_lineno if tb is not None else 0)
         sys.stderr.write("nsit hook error: %s\n" % error)
+        try:
+            from .store import Store, find_root
+            start = os.environ.get("CLAUDE_PROJECT_DIR") or (data.get("cwd") if isinstance(data, dict) else None)
+            Store(find_root(start)).log_error(exc)
+        except Exception:
+            pass
     if probe_dir:
         elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
         try:
@@ -62,9 +68,391 @@ def run(t0=None):
     return 0
 
 
+def _fast_root(data):
+    """Find project root without importing heavy modules."""
+    start = os.environ.get("CLAUDE_PROJECT_DIR") or (data.get("cwd") if isinstance(data, dict) else None) or os.getcwd()
+    start = os.path.realpath(start)
+    store_rel = os.path.join(".claude", "nsit")
+    d = start
+    while True:
+        if os.path.isdir(os.path.join(d, store_rel)):
+            return d
+        parent = os.path.dirname(d)
+        if parent == d:
+            break
+        d = parent
+    d = start
+    while True:
+        if os.path.exists(os.path.join(d, ".git")):
+            return d
+        parent = os.path.dirname(d)
+        if parent == d:
+            return start
+        d = parent
+
+
+def _fast_off(root):
+    nsit_dir = os.path.join(root, ".claude", "nsit")
+    return os.path.exists(os.path.join(nsit_dir, "OFF")) or os.path.exists(os.path.join(nsit_dir, "state", "OFF"))
+
+
+def _out(event, context=None, system_message=None):
+    if not context and not system_message:
+        return None
+    res = {}
+    if context:
+        res["hookSpecificOutput"] = {"hookEventName": event, "additionalContext": context}
+    if system_message:
+        res["systemMessage"] = system_message
+    return res
+
+
+def _count_session_adds(store, session_id):
+    if not session_id or not store.exists():
+        return 0
+    count = 0
+    for line in store.read_lines():
+        s = line.strip()
+        if not s:
+            continue
+        try:
+            ev = json.loads(s)
+        except ValueError:
+            continue
+        if isinstance(ev, dict) and ev.get("op") == "add" and ev.get("session") == session_id:
+            count += 1
+    return count
+
+
 def _answer(event, data):
-    """nsit's real answer to one event. No features yet: nothing to say."""
+    """nsit's real answer to one hook event."""
+    if not isinstance(data, dict):
+        return None
+    root = _fast_root(data)
+    if _fast_off(root):
+        return None
+
+    if event == "SessionStart":
+        return _on_session_start(data, root)
+    if event == "UserPromptSubmit":
+        return _on_user_prompt(data, root)
+    if event == "PreToolUse":
+        return _on_pre_tool(data, root)
+    if event == "PostToolUse":
+        return _on_post_tool(data, root)
+    if event == "InstructionsLoaded":
+        return _on_instructions_loaded(data, root)
+    if event == "Stop":
+        return _on_stop(data, root)
+    if event == "PreCompact":
+        return _on_pre_compact(data, root)
     return None
+
+
+def _on_session_start(data, root):
+    from . import records as R
+    from .render import regenerate
+    from .scope import format_records_context
+    from .state import clean_old_state, load_session, save_session, set_active_session
+    from .store import Store
+
+    session_id = str(data.get("session_id") or "")
+    source = str(data.get("source") or "startup")
+    if session_id:
+        set_active_session(root, session_id)
+    store = Store(root)
+    exists = store.exists()
+    clean_old_state(root, store_exists=exists)
+    if not exists:
+        if source in ("compact", "clear") and session_id:
+            st = load_session(root, session_id, store_exists=False)
+            if st:
+                save_session(root, session_id, {}, store_exists=False)
+        return None
+
+    # Rule H1: rebuild generated files before Claude reads CLAUDE.md.
+    rpt = regenerate(store)
+    st = load_session(root, session_id, store_exists=True)
+    changed = False
+    ctx_parts, notices = [], []
+
+    if source in ("compact", "clear"):
+        if st.get("loaded_rules") or st.get("reminded"):
+            st["loaded_rules"] = []
+            st["reminded"] = []
+            changed = True
+        if source == "compact":
+            rep = store.replay()
+            used = [rep.get(rid) for rid in (st.get("used_records") or [])]
+            used = [r for r in used if r and r.get("status") == "active" and not R.is_global(r)]
+            if used:
+                txt = format_records_context(used, rep, store.names,
+                                             header="Active scoped records from earlier in this session (nsit):")
+                if txt:
+                    ctx_parts.append(txt)
+                    st["reminded"] = [r["id"] for r in used]
+                    changed = True
+
+    if rpt.repaired:
+        msg = store.redact("nsit: repaired " + "; ".join(rpt.repaired))
+        notices.append(msg)
+        pending = list(st.get("pending_notices") or [])
+        if msg not in pending:
+            pending.append(msg)
+            st["pending_notices"] = pending
+            changed = True
+        ctx_parts.append("Project memory (nsit): repaired " + store.redact("; ".join(rpt.repaired)) + ".")
+
+    if rpt.overflow or rpt.over_soft:
+        over_files = sorted(set(list(rpt.overflow) + list(rpt.over_soft)))
+        ctx_parts.append("Project memory (nsit): %s grew past 30 lines; merge similar records with `nsit remember` "
+                         "where possible without losing meaning." % ", ".join(over_files))
+
+    if any(p.startswith(".claude/rules/nsit-") for p in rpt.files):
+        ctx_parts.append("Project memory (nsit): folder-scoped rules exist in .claude/rules/ and load automatically "
+                         "when files are accessed with Read, Edit or Write (prefer Read, Edit and Write over "
+                         "multi-file Bash scripts or redirects).")
+
+    if changed and session_id:
+        save_session(root, session_id, st, store.names, store_exists=True)
+    return _out("SessionStart", "\n\n".join(ctx_parts) if ctx_parts else None,
+                "; ".join(notices) if notices else None)
+
+
+def _on_user_prompt(data, root):
+    from .cues import cue_note, detect_allows, detect_cue, has_override_consent, is_automatic_turn, strip_untyped
+    from .scope import format_records_context, match_task_records
+    from .state import load_session, save_session, set_active_session
+    from .store import Store
+
+    session_id = str(data.get("session_id") or "")
+    prompt_id = str(data.get("prompt_id") or "")
+    prompt = data.get("prompt") if isinstance(data.get("prompt"), str) else ""
+    if session_id:
+        set_active_session(root, session_id)
+
+    store = Store(root)
+    exists = store.exists()
+    st = load_session(root, session_id, store_exists=exists)
+    changed = False
+    notices, ctx_parts = [], []
+
+    # Rule H4: show pending SessionStart notices on the first prompt of the session.
+    if st.get("pending_notices"):
+        notices.extend(st.pop("pending_notices"))
+        changed = True
+
+    auto = is_automatic_turn(data, prompt)
+    typed = "" if auto else strip_untyped(prompt)
+
+    if exists and typed:
+        rep = store.replay()
+        reminded = list(st.get("reminded") or [])
+        matched = match_task_records(rep, typed, exclude_ids=reminded)
+        if matched:
+            txt = format_records_context(matched, rep, store.names)
+            if txt:
+                ctx_parts.append(txt)
+                used = list(st.get("used_records") or [])
+                for r in matched:
+                    if r["id"] not in reminded:
+                        reminded.append(r["id"])
+                    if r["id"] not in used:
+                        used.append(r["id"])
+                st["reminded"] = reminded
+                st["used_records"] = used
+                changed = True
+
+    if not auto and typed:
+        cue = detect_cue(typed)
+        allows = detect_allows(typed)
+        override_ok = has_override_consent(typed)
+        if cue or allows or override_ok:
+            st["turn"] = {
+                "prompt_id": prompt_id,
+                "cue": cue or "",
+                "nudged": False,
+                "session_adds": _count_session_adds(store, session_id) if cue else 0,
+                "allows": allows,
+                "override": bool(override_ok),
+            }
+            changed = True
+        elif "turn" in st:
+            st.pop("turn", None)
+            changed = True
+        if cue:
+            plugin_root = os.environ.get("CLAUDE_PLUGIN_ROOT") or ""
+            ctx_parts.append(cue_note(cue, plugin_root, session_id))
+
+    if changed and session_id:
+        save_session(root, session_id, st, store.names if exists else (), store_exists=exists)
+    return _out("UserPromptSubmit", "\n\n".join(ctx_parts) if ctx_parts else None,
+                "; ".join(notices) if notices else None)
+
+
+def _on_pre_tool(data, root):
+    from .guards import parse_nsit_cli, protect_store, self_approve
+    from .store import Store
+
+    tool = str(data.get("tool_name") or "")
+    tool_input = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
+    session_id = str(data.get("session_id") or "")
+    cwd = str(data.get("cwd") or root)
+    plugin_root = os.environ.get("CLAUDE_PLUGIN_ROOT") or ""
+    store = Store(root)
+
+    is_nsit = False
+    if tool == "Bash":
+        cmd = str(tool_input.get("command") or "")
+        sub, _rest, _safe = parse_nsit_cli(cmd, plugin_root)
+        is_nsit = sub is not None
+        if is_nsit and session_id:
+            from .state import set_active_session
+            set_active_session(root, session_id)
+        approved = self_approve(cmd, plugin_root, store)
+        if approved is not None:
+            return approved
+
+    denied = protect_store(tool, tool_input, root, cwd, is_nsit_call=is_nsit)
+    if denied is not None:
+        return denied
+
+    # Fast exit when there is no store yet or when running nsit itself.
+    if is_nsit or not store.exists():
+        return None
+
+    from .scope import format_records_context, match_command_records, match_path_records, project_rel_path
+    from .state import load_session, save_session
+
+    rep = store.replay()
+    st = load_session(root, session_id, store_exists=True)
+    reminded = list(st.get("reminded") or [])
+    matched = []
+    if tool == "Bash":
+        matched = match_command_records(rep, str(tool_input.get("command") or ""), exclude_ids=reminded)
+    elif tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
+        fp = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
+        rel = project_rel_path(root, cwd, fp)
+        if rel:
+            matched = match_path_records(rep, rel, loaded_rules=st.get("loaded_rules") or (), exclude_ids=reminded)
+    if not matched:
+        return None
+
+    txt = format_records_context(matched, rep, store.names)
+    if not txt:
+        return None
+    used = list(st.get("used_records") or [])
+    for r in matched:
+        if r["id"] not in reminded:
+            reminded.append(r["id"])
+        if tool == "Bash" and r["id"] not in used:
+            used.append(r["id"])
+    st["reminded"] = reminded
+    st["used_records"] = used
+    if session_id:
+        save_session(root, session_id, st, store.names, store_exists=True)
+    return _out("PreToolUse", txt)
+
+
+def _on_post_tool(data, root):
+    if str(data.get("tool_name") or "") != "Bash":
+        return None
+    tool_input = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
+    cmd = str(tool_input.get("command") or "")
+    if "nsit" not in cmd:
+        return None
+    from .guards import parse_nsit_cli
+    sub, _rest, _safe = parse_nsit_cli(cmd, os.environ.get("CLAUDE_PLUGIN_ROOT") or "")
+    if sub not in ("remember", "forget", "end", "sync"):
+        return None
+    resp = data.get("tool_response") if isinstance(data.get("tool_response"), dict) else {}
+    stdout = str(resp.get("stdout") or "").strip()
+    if not stdout:
+        return None
+    first = stdout.splitlines()[0].strip()
+    if first.startswith("nsit: ") and not first.startswith("nsit: duplicate "):
+        from .store import Store
+        return {"systemMessage": Store(root).redact(first)}
+    return None
+
+
+def _on_instructions_loaded(data, root):
+    # Rule H3: log only path_glob_match loads of nsit's own .claude/rules/nsit-*.md files.
+    if data.get("load_reason") != "path_glob_match":
+        return None
+    fp = str(data.get("file_path") or "").replace("\\", "/")
+    base = os.path.basename(fp)
+    if "/.claude/rules/" not in fp or not (base.startswith("nsit-") and base.endswith(".md")):
+        return None
+    from .state import load_session, record_rule_load, save_session
+    from .store import Store
+
+    store = Store(root)
+    if not store.exists():
+        return None
+    session_id = str(data.get("session_id") or "")
+    if session_id:
+        st = load_session(root, session_id, store_exists=True)
+        loaded = list(st.get("loaded_rules") or [])
+        if base not in loaded:
+            loaded.append(base)
+            st["loaded_rules"] = loaded
+            save_session(root, session_id, st, store.names, store_exists=True)
+    record_rule_load(store, base)
+    return None
+
+
+def _on_stop(data, root):
+    # Rule H6: nudge at most once per turn when a cue went unrecorded, never when stop_hook_active is true.
+    if data.get("stop_hook_active"):
+        return None
+    session_id = str(data.get("session_id") or "")
+    if not session_id:
+        return None
+    from .cues import stop_nudge
+    from .state import load_session, save_session
+    from .store import Store
+
+    store = Store(root)
+    exists = store.exists()
+    st = load_session(root, session_id, store_exists=exists)
+    turn = st.get("turn") if isinstance(st.get("turn"), dict) else None
+    if not turn or not turn.get("cue") or turn.get("nudged"):
+        return None
+    prompt_id = str(data.get("prompt_id") or "")
+    if prompt_id and turn.get("prompt_id") and turn["prompt_id"] != prompt_id:
+        return None
+
+    before_adds = int(turn.get("session_adds") or 0)
+    now_adds = _count_session_adds(store, session_id)
+    turn["nudged"] = True
+    st["turn"] = turn
+    save_session(root, session_id, st, store.names if exists else (), store_exists=exists)
+    if now_adds > before_adds:
+        return None
+    plugin_root = os.environ.get("CLAUDE_PLUGIN_ROOT") or ""
+    return _out("Stop", stop_nudge(plugin_root, session_id))
+
+
+def _on_pre_compact(data, root):
+    from .scope import format_records_context
+    from .state import load_session
+    from .store import Store
+
+    store = Store(root)
+    if not store.exists():
+        return None
+    session_id = str(data.get("session_id") or "")
+    rep = store.replay()
+    st = load_session(root, session_id, store_exists=True) if session_id else {}
+    used_ids = set(st.get("used_records") or ())
+    keep = [r for r in rep.active() if (session_id and r.get("session") == session_id) or r["id"] in used_ids]
+    if not keep:
+        return None
+    return format_records_context(
+        keep[:8], rep, store.names,
+        header="When summarizing this session, keep these active project records (nsit):",
+    ) or None
 
 
 def _get(data, path):
