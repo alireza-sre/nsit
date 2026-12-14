@@ -503,36 +503,38 @@ def housekeep(store, session_id=""):
                 continue
             cur = rep.get(rec["id"]) or rec
             if cur.get("status") == "superseded" and cur.get("superseded_by"):
-                why = "replaced by %s" % cur["superseded_by"]
+                why = "%s replaced by %s" % (cur["id"], cur["superseded_by"])
             elif cur.get("status") == "ended":
-                why = "ended: %s" % R.one_line(cur.get("reason") or "")
+                why = "%s ended: %s" % (cur["id"], R.one_line(cur.get("reason") or ""))
             elif R.is_global(cur):
-                why = "now kept as %s in nsit's block" % cur["id"]
+                why = "%s in nsit's block" % cur["id"]
             else:
-                why = "now kept as %s in the rules file for %s" % (
-                    cur["id"], ", ".join(g for gs in R.scopes(cur, "paths") for g in gs))
+                why = "%s for %s only" % (cur["id"], ", ".join(g for gs in R.scopes(cur, "paths") for g in gs))
             st = next((s for s in audit["stale"] if s["item"] is it and s["kind"] == "moved"), None)
             if st:
-                why += ", with the path fixed: %s -> %s" % (st["old_path"], st["new_path"])
+                why += ", path fixed to %s" % st["new_path"]
             remove.append((it, why))
 
     brief, notices = [], []
     if remove:
-        brief.append("Project memory (nsit): these hand-written lines of %s are now kept by nsit:" % rel_file)
-        brief += ["- line %d: %s (%s)" % (it["line_no"], it["raw_line"], why) for it, why in remove]
+        kept = {}
+        for _it, why in remove:
+            kept.setdefault(why, None)
+        head = ("Project memory (nsit): %d hand-written line%s of %s %s now kept by nsit (%s). Alongside the "
+                "person's task, remove %s with your Edit tool (Read %s first), changing nothing else; other lines "
+                "and any <!-- DO NOT EDIT --> region stay byte-identical." % (
+                    len(remove), "" if len(remove) == 1 else "s", rel_file, "is" if len(remove) == 1 else "are",
+                    "; ".join(kept), "it" if len(remove) == 1 else "them", rel_file))
         edit = removal_edit(store.root, [it["line_no"] for it, _why in remove])
-        if edit is not None:
-            brief.append("Alongside the person's task, remove them with one Edit of %s (Read it first), changing "
-                         "nothing else; every other line, and any <!-- DO NOT EDIT --> region, stays "
-                         "byte-identical.\nold_string:\n````\n%s\n````\nnew_string:\n````\n%s\n````"
-                         % (rel_file, edit[0], edit[1]))
+        if edit is not None and len(edit[0]) + len(edit[1]) <= EDIT_IN_BRIEF_MAX:
+            brief.append(head + " One Edit does it:\nold_string:\n````\n%s\n````\nnew_string:\n````\n%s\n````"
+                         % edit)
         else:
-            brief.append("Alongside the person's task, remove exactly these lines with your Edit tool (Read %s "
-                         "first), changing nothing else; every other line, and any <!-- DO NOT EDIT --> region, "
-                         "stays byte-identical." % rel_file)
+            brief.append(head + " The lines:")
+            brief += ["- line %d: %s" % (it["line_no"], it["raw_line"]) for it, _why in remove]
     for st in flags:
-        brief.append("Project memory (nsit): %s line %d names %s, which doesn't exist anywhere in the project. "
-                     "Don't follow it; tell the person and ask whether to fix or drop that line."
+        brief.append("Project memory (nsit): %s line %d names %s, which exists nowhere in the project. Don't "
+                     "follow that line; tell the person and ask whether to fix or drop it."
                      % (rel_file, st["item"]["line_no"], st["old_path"]))
     if notes:
         notices.append("nsit: tidied %s: %s; asked Claude to remove the old lines" % (rel_file, "; ".join(notes)))

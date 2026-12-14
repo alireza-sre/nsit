@@ -240,9 +240,8 @@ def _on_session_start(data, root):
                          "where possible without losing meaning." % ", ".join(over_files))
 
     if any(p.startswith(".claude/rules/nsit-") for p in rpt.files):
-        ctx_parts.append("Project memory (nsit): folder-scoped rules exist in .claude/rules/ and load automatically "
-                         "when files are accessed with Read, Edit or Write (prefer Read, Edit and Write over "
-                         "multi-file Bash scripts or redirects).")
+        ctx_parts.append("Project memory (nsit): folder rules in .claude/rules/ load when you Read, Edit or Write a "
+                         "file there, not through Bash, so prefer those tools for files in a folder with rules.")
 
     if changed and session_id:
         save_session(root, session_id, st, store.names, store_exists=True)

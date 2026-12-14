@@ -2,7 +2,7 @@
 
 nsit ("never say it twice") is a Claude Code plugin that gives Claude a project memory. It keeps what was agreed and why, ends a rule when its condition is met, brings each rule up only where it belongs, turns failures into lessons, keeps the instruction files short, and blocks a rule that keeps getting broken.
 
-Status: built through block 7 (store and records; hooks, cues and scope; guards and lessons; ends, staleness, housekeeping and overrides). `canaries` is next. Checked against the Claude Code docs on 2026-12-14 (Claude Code 2.1.346): [hooks reference](https://code.claude.com/docs/en/hooks), [plugins reference](https://code.claude.com/docs/en/plugins-reference), [plugin components](https://code.claude.com/docs/en/plugins/components), [skills](https://code.claude.com/docs/en/skills), [headless mode](https://code.claude.com/docs/en/headless), [memory](https://code.claude.com/docs/en/memory), [permission modes](https://code.claude.com/docs/en/permission-modes), [plugin evals](https://code.claude.com/docs/en/plugin-evals). **Docs:** marks a place where the docs correct or sharpen the original brief. Section 17 lists them all. Open questions are in [PROGRESS.md](PROGRESS.md).
+Status: built through block 8 (store and records; hooks, cues and scope; guards and lessons; ends, staleness, housekeeping and overrides; secrets, hardening and skills). CI and the full scenario run are not done. Checked against the Claude Code docs on 2026-12-14 (Claude Code 2.1.346): [hooks reference](https://code.claude.com/docs/en/hooks), [plugins reference](https://code.claude.com/docs/en/plugins-reference), [plugin components](https://code.claude.com/docs/en/plugins/components), [skills](https://code.claude.com/docs/en/skills), [headless mode](https://code.claude.com/docs/en/headless), [memory](https://code.claude.com/docs/en/memory), [permission modes](https://code.claude.com/docs/en/permission-modes), [plugin evals](https://code.claude.com/docs/en/plugin-evals). **Docs:** marks a place where the docs correct or sharpen the original brief. Section 17 lists them all. Open questions are in [PROGRESS.md](PROGRESS.md).
 
 ## 1. The six jobs
 
@@ -29,6 +29,14 @@ Each area was put to the owner with alternatives; these are the choices kept and
 | Tests | pytest (units, recorded hook inputs) + `harness/` (multi-session `claude -p` under try-plugin's conditions, 3 tries, no-plugin arm); deterministic checks first, a model judge only for behaviour | Tests the real loop across sessions, as the judges will see it | `claude plugin eval` alone (no project CLAUDE.md or `.claude/` in its runs, single session); checks without a judge (can't tell whether Claude followed the rule) |
 | Python | 3.15 (owner's choice). Older versions are nice to have, not a goal | The owner's call. Risk accepted: a judge whose `python3` is older may hit a syntax error, and the hook then fails open, so nsit is silently inactive there. The CLI prints a one-line version notice instead of a traceback | Keep to 3.9 syntax (more reach, more constraints) |
 
+**Owner's decisions on block 7 (2026-12-15), with the owner's reasons:**
+
+| Decision | Reason given |
+|---|---|
+| The narrowed `quiet` and `clean` scenario checks stand, on one condition: each must still fail on what it exists to catch | A check that was loosened to pass has to prove it still catches the real failure. `tests/test_scenario_checks.py` runs each real `check()` on a hand-built try: `quiet` still fails on a chatter record from S1, including one that claims to be an adopted line; `clean` still fails on a repeated instruction, in one file or across two. The versions before the change fail the legitimate cases (day-one adoption; a rules file's `---` frontmatter) |
+| Every briefing stays within about 1,500 characters (`cues.BRIEF_MAX`); rarely needed syntax lives in the skills | The briefing reaches every session, so it carries only what every session needs; a skill loads on demand, when Claude needs the detail. The cue note keeps the command and the common flags (`--scope`, `--ends`, `--anchor`, `--who`) and points to `nsit:remember` for the rest. The day-one brief gives either the exact Edit or the list of lines, not both. Unit tests hold both under the limit on the scenario fixture |
+| The H2 store fix (a folder rule saved into a global rule's slot becomes its exception) and re-running all five scenarios after it are accepted | It closes a real gap rather than working around the scenario |
+
 Answers to the design's open questions, now part of the design:
 - **Purge:** `nsit forget --purge <id>` rewrites events.jsonl without the record's text (section 5).
 - **`.env`:** nsit may read variable *names* from `.env*` files, in memory only, never values and never saved; `redact()` hides the value next to any of those names (section 14).
@@ -43,7 +51,7 @@ Answers to the design's open questions, now part of the design:
 - **Engine:** one CLI, Python 3.15 standard library only. Every hook calls it.
 - **No model calls** by the plugin: no `prompt` or `agent` hooks, no API calls. Hooks detect and deliver; the main Claude session writes every record through the CLI.
 - **No network calls.** Git checks use local refs only; nsit never runs `git fetch`.
-- **Fail open:** every hook catches every error, logs it without the input text and exits 0, printing nothing on stdout after an error.
+- **Fail open:** every hook catches every error, logs it without the input text and exits 0, printing nothing on stdout after an error. An import or syntax error (an older Python) prints one line on stderr and exits 0. Hooks wait at most 1.5 s for the store lock, all `merged:`/`tag:` checks of one call share a 2 s budget, and the search for a moved file stops after 0.5 s, so no hook comes near Claude Code's own hook timeout.
 - **Secrets:** every saved string goes through one `redact()`. Raw prompts, tool output and transcripts are never saved. The plugin reads only variable names from `.env*` files, in memory, never values. A secret kept between sessions is a hard failure (section 14).
 - **Lazy:** nothing is written into the project until the first record is saved.
 - **Off switch:** `.claude/nsit/OFF` (committed, whole team) or `.claude/nsit/state/OFF` (local) makes every hook exit 0 at once, silently. `nsit off [--local]` / `nsit on [--local]` toggle them.
@@ -206,7 +214,7 @@ When nsit checks: at every SessionStart; in PostToolUse after `git merge|pull|re
 - **InstructionsLoaded** runs asynchronously and Claude Code discards its output. It is for logging only (`load_reason`, `globs`, `file_path`). nsit logs its own files only, and only once the store exists. The load log follows rule H3.
 - **Stop:** both `additionalContext` and `decision: "block"` make Claude keep working. nsit nudges at most once per cue, never when `stop_hook_active` is true, and the nudge follows rule H6. **Docs:** Claude Code allows 8 Stop continuations in a row.
 - **PreCompact:** plain stdout becomes instructions for the summary (at most 10,000 characters). `systemMessage` is discarded there.
-- **All context text** reaches Claude as a system reminder. **Docs:** write it as facts ("Project record r3f9a1c (decision, Alex, 2026-12-01): …"), not as commands from outside the conversation, which can trigger Claude's prompt-injection defenses. The cap is 10,000 characters per field; nsit keeps each injection under about 1,500.
+- **All context text** reaches Claude as a system reminder. **Docs:** write it as facts ("Project record r3f9a1c (decision, Alex, 2026-12-01): …"), not as commands from outside the conversation, which can trigger Claude's prompt-injection defenses. The cap is 10,000 characters per field; nsit keeps each injection within 1,500 (`cues.BRIEF_MAX`, owner's decision above).
 
 ### Cues and lessons
 
@@ -292,7 +300,7 @@ Each rule says what nsit does and the finding behind it. Code and tests follow t
 
 ## 9. Guards
 
-A guard sits on a record and matches a tool call by `tool` plus a `path` glob (Edit, Write, NotebookEdit) or a `cmd` pattern (Bash, checked against each subcommand split on `&&`, `||`, `;` and `|`). **Found by the scenarios:** with Bash allowed, Claude also edits files with `sed -i`, `>`, `tee` or a Python one-liner. A `path` guard therefore also matches Bash commands that name the guarded path and write to it, as a best effort like store protection.
+A guard sits on a record and matches a tool call by `tool` plus a `path` glob (Edit, Write, NotebookEdit) or a `cmd` pattern (Bash, checked against each subcommand split on `&&`, `||`, `;` and `|`). **Found by the scenarios:** with Bash allowed, Claude also edits files with `sed -i`, `>`, `tee` or a Python one-liner. A `path` guard therefore also matches Bash commands that name the guarded path and write to it, as a best effort like store protection. Block 8 added: writes after `cd <dir>` in the same command, `find … -delete` and `find … -exec <writer>`, `… | xargs <writer>` fed paths under the guard, and `ln`, `rsync`, `scp` destinations. Paths in variables stay out of reach.
 
 | Level | PreToolUse answer |
 |---|---|
@@ -336,6 +344,8 @@ Skills also list `allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/bin/nsit" *
 
 ## 12. Skills
 
+
+Built in `solution/skills/` (block 8): `remember` holds the full option table that the cue note leaves out (kinds, slots, every scope and end condition, anchors, `--overrides`, `--replaces`, guards, origins); `why`, `forget` and `audit` give the command and how to act on its output.
 `/nsit:remember`, `/nsit:why`, `/nsit:forget`, `/nsit:audit`. **Docs:** plugin skills are namespaced `/<plugin>:<skill>`; the bare `/remember` also works while no other command uses that name. Each `SKILL.md` has a description that triggers on natural phrasing ("remember that…", "why do we…", "forget the rule about…"), and a body that gives the exact command with `${CLAUDE_PLUGIN_ROOT}` and `${CLAUDE_SESSION_ID}`, both substituted by Claude Code. `remember` also says how to choose `kind`, `slot`, `scope` and `ends`, and that `why` must be what was said, or `"not stated"`.
 
 ## 13. Visible notices

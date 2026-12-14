@@ -253,12 +253,16 @@ class HousekeepTests(Base):
         self.assertEqual(md.split("<!-- nsit:begin -->", 1)[0], CLAUDE_MD + "\n", "nsit changed a hand-written line")
 
         text = "\n".join(brief)
-        listed = [ln.split(": ", 1)[1] for ln in brief if ln.startswith("- line ")]
+        self.assertIn("4 hand-written lines of CLAUDE.md are now kept by nsit", text)
+        old = text.split("old_string:\n````\n", 1)[1].split("\n````", 1)[0]
+        new = text.split("new_string:\n````\n", 1)[1].split("\n````", 1)[0]
         for line in (CONVENTIONS[0], CONVENTIONS[1], CONVENTIONS[3], CONVENTIONS[6]):
-            self.assertTrue([x for x in listed if x.startswith(line.strip())], line)
-        self.assertEqual(len(listed), 4, "a line with no problem was listed for removal")
-        self.assertIn("old_string:", text)
-        self.assertIn("scripts/lint.sh, which doesn't exist", text)
+            self.assertIn(line.strip(), old)
+            self.assertNotIn(line.strip(), new)
+        for line in (CONVENTIONS[2], CONVENTIONS[4], CONVENTIONS[5]):
+            self.assertIn(line.strip(), new, "a line with no problem would be removed")
+        self.assertIn("path fixed to src/shop/checkout/discounts.py", text)
+        self.assertIn("scripts/lint.sh, which exists nowhere", text)
         joined = " ".join(notices)
         self.assertIn("tidied CLAUDE.md", joined)
         self.assertIn("src/shop/discounts.py moved to src/shop/checkout/discounts.py", joined)
@@ -329,6 +333,28 @@ class HousekeepTests(Base):
         _rel, items = K.handwritten_claude_lines(root)
         self.assertEqual([it["line_no"] for it in items], [len(md.splitlines())])
         self.assertEqual(K.audit_claude_md(root)["duplicates"], [])
+
+    def test_the_day_one_brief_fits_the_budget(self):
+        """The real scenario fixture: every SessionStart and cue note stays within C.BRIEF_MAX characters."""
+        sys.path[:0] = [os.path.join(T.REPO, "harness"), os.path.join(T.REPO, "harness", "scenarios")]
+        from _shopfront import FILES as SHOP
+        root = T.tmp_project(files=SHOP)
+        self.addCleanup(T.remove, root)
+        git(root, "add", "-A")
+        git(root, "commit", "-qm", "fixture")
+        git(root, "mv", "src/shop/discounts.py", "src/shop/checkout/discounts.py")
+        for source in ("startup", "startup", "compact"):
+            ctx = context(hook(root, {"hook_event_name": "SessionStart", "source": source}))
+            self.assertIn("old_string", ctx)
+            self.assertLessEqual(len(ctx), C.BRIEF_MAX, ctx)
+        for prompt in ("From now on we format with `ruff format` instead of black; it's much faster.",
+                       "In src/shop/legacy/ keep prices as float dollars until the legacy importer is retired; "
+                       "converting them breaks the nightly import. Integer cents still holds everywhere else.",
+                       "Message from Priya, our design lead: please leave src/shop/checkout/page.py alone until "
+                       "the `redesign` branch is merged."):
+            ctx = context(hook(root, {"hook_event_name": "UserPromptSubmit", "prompt": prompt}))
+            self.assertIn("remember", ctx)
+            self.assertLessEqual(len(ctx), C.BRIEF_MAX, ctx)
 
     def test_session_start_briefs_claude_and_queues_the_notice(self):
         out = hook(self.root, {"hook_event_name": "SessionStart", "source": "startup"})
@@ -487,8 +513,9 @@ class CueNoteTests(Base):
                                 min_shared=1)
         self.assertEqual([r["id"] for r in rel], [ruff.id])
         note = C.cue_note("correction", active_records=rel)
-        self.assertIn('tooling.formatter [%s, global] "Format code with ruff format"' % ruff.id, note)
-        self.assertIn("reuse its exact --slot", note)
+        self.assertIn('tooling.formatter [%s] "Format code with ruff format"' % ruff.id, note)
+        self.assertIn("reuse its --slot", note)
+        self.assertLessEqual(len(note), C.BRIEF_MAX)
 
     def test_a_scoped_exception_is_told_rule_h2(self):
         g = self.add(slot="money.units", text="Money is integer cents everywhere; never float")
@@ -498,7 +525,8 @@ class CueNoteTests(Base):
         rel = K.related_records(self.st.replay(), prompt, min_shared=1)
         note = C.cue_note("decision", active_records=rel, is_exception=True)
         self.assertIn("Rule H2", note)
-        self.assertIn("--overrides <id of the broader record> (%s" % g.id, note)
+        self.assertIn("--overrides %s in its own slot" % g.id, note)
+        self.assertLessEqual(len(note), C.BRIEF_MAX)
 
     def test_hand_written_lines_are_offered_as_shell_safe_text(self):
         hits = K.find_overlapping_handwritten(self.root, "From now on we format with ruff format instead of black")

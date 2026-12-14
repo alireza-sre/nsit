@@ -130,65 +130,53 @@ def _cli_cmd(plugin_root):
     return "nsit"
 
 
+BRIEF_MAX = 1500  # characters per injection (DESIGN.md section 8): rarely needed syntax lives in the skills
+
+
 def cue_note(cue_kind, plugin_root="", session_id="", active_records=(), overlapping_lines=(), is_exception=False):
-    """Short factual system note explaining how to record lasting decisions/rules in this turn."""
+    """The note added to a prompt with a decision cue: how to save what the person decided, in at most
+    BRIEF_MAX characters. Every session needs the command and the common flags; the rest is in the
+    nsit:remember skill, which loads on demand."""
     cmd = _cli_cmd(plugin_root)
     sid = R.one_line(session_id)[:100]
     sess_arg = " --session '%s'" % sid if sid else ""
-    parts = [
-        "Project memory (nsit): the prompt contains a possible %s cue. "
-        "For each lasting project decision, convention or scoped rule the person stated (even if an untracked "
-        "hand-written line in CLAUDE.md already mentions part of it), record it via Bash — never hand-edit "
-        "CLAUDE.md to add new rules, and skip one-off instructions that apply only to the current edit:\n"
-        "  %s remember%s --kind <decision|rule> --slot <area.topic> --text '<instruction>' "
-        "--why '<stated reason, or not stated>' --quote '<short excerpt of only the decision clause>' "
-        "[--scope '<scope>'] [--who '<author>'] [--ends '<cond>'] [--anchor '<path>'] [--overrides '<id>']\n"
-        "- --kind: 'decision' when choosing an approach/convention ('from now on...', 'change of plan...'); 'rule' for "
-        "folder/workflow requirements or holds. Run one call per distinct rule.\n"
-        "- --scope: omit for project-wide (global -> CLAUDE.md); 'paths:<dir>/**' when a convention applies only to a "
-        "folder; 'tasks:<word>' (single root word, e.g. 'tasks:release') for a workflow; 'commands:<pattern>' for a "
-        "command. For temporary holds ('leave <path> alone until...'), keep global scope (omit --scope) and set "
-        "--anchor '<path>' plus --ends.\n"
-        "- --why: the reason given, or 'not stated' (never invent one). --quote: only the decision phrase (<=180 "
-        "chars, never the whole prompt, never paste secrets/keys). --who: omit unless relayed from someone else "
-        "(e.g. --who 'Priya'). --ends: merged:<branch> | tag:<glob> | date:YYYY-MM-DD | gone:<path> | exists:<path>."
-        % (cue_kind, cmd, sess_arg)
-    ]
-
-    if active_records:
-        listing = "; ".join('%s [%s, %s] "%s"' % (
-            r.get("slot"), r["id"], ",".join(r.get("scope") or ["global"]), R.one_line(r.get("text", ""))[:70])
-            for r in list(active_records)[:6])
-        parts.append("Related active records: " + listing + (
-            ". An exception keeps its own slot and overrides the broader record (below)." if is_exception else
-            ". To change one of them, reuse its exact --slot: the new record replaces it (never save a second "
-            "record that contradicts it)."))
-
-    lines = list(overlapping_lines or ())[:3]
+    core = (
+        "Project memory (nsit): this prompt may state a lasting decision or rule (%s cue). Save each one the "
+        "person stated, with one Bash call per rule (never by editing CLAUDE.md); skip one-off instructions:\n"
+        "  %s remember%s --kind decision|rule --slot area.topic --text '<the rule>' --why '<their reason, or "
+        "not stated>' --quote '<their words, short, no secrets>'\n"
+        "Add only what applies: --scope 'paths:<dir>/**' | 'tasks:<word>' | 'commands:<cmd>' (none: whole "
+        "project); --ends 'merged:<branch>' | 'tag:<glob>' | 'date:YYYY-MM-DD' | 'gone:<path>' | 'exists:<path>' "
+        "(a hold on a file also gets --anchor '<path>'); --who '<name>' when relayed. Other options: the "
+        "nsit:remember skill." % (cue_kind, cmd, sess_arg)
+    )
+    tail = []
+    lines = list(overlapping_lines or ())[:2]
     if is_exception:
         broader = [r for r in (active_records or ()) if R.is_global(r)]
         if lines:
-            parts.append(
-                "Rule H2: this is a narrower exception to a broader rule that is still a hand-written line of %s "
-                "(%s). Save the exception with --scope 'paths:<folder>/**' --overrides '%s': nsit adopts that "
-                "line as the broader record and both rules then cite each other. Then remove the hand-written "
-                "line(s) for the broader rule with your Edit tool, as the command's output says, changing nothing "
-                "else." % (lines[0]["file"], "; ".join(_shell_safe(it["body"]) for it in lines),
-                           _shell_safe(lines[0]["body"])))
+            tail.append("Rule H2: an exception to a hand-written rule of %s. Save it with --scope 'paths:<folder>/**' "
+                        "--overrides '%s' (nsit adopts that line; both rules then cite each other), then remove the "
+                        "line with your Edit tool as the command's output says." % (
+                            lines[0]["file"], _shell_safe(lines[0]["body"], 120)))
         elif broader:
-            parts.append(
-                "Rule H2: this is a narrower exception to a broader rule. Save it with --scope 'paths:<folder>/**' "
-                "--overrides <id of the broader record> (%s). The broader record stays; both rules then cite each "
-                "other, so nothing contradicts." % ", ".join("%s: %s" % (r["id"], R.one_line(r.get("text"))[:60])
-                                                             for r in broader[:2]))
+            tail.append("Rule H2: an exception to %s. Save it with --scope 'paths:<folder>/**' --overrides %s in "
+                        "its own slot; the broader rule stays and both cite each other." % (
+                            ", ".join('%s "%s"' % (r["id"], R.one_line(r.get("text"))[:50]) for r in broader[:2]),
+                            broader[0]["id"]))
     elif lines:
-        parts.append(
-            "This changes what a hand-written line of %s says (%s). Pass --replaces '%s' so nsit records that the "
-            "new rule replaces it, then remove that line with your Edit tool as the command's output says, "
-            "changing nothing else (never touch a <!-- DO NOT EDIT --> region)."
-            % (lines[0]["file"], "; ".join(_shell_safe(it["body"]) for it in lines), _shell_safe(lines[0]["body"])))
-
-    return "\n".join(parts)
+        tail.append("It changes a hand-written line of %s: pass --replaces '%s', then remove that line with your "
+                    "Edit tool as the command's output says, changing nothing else." % (
+                        lines[0]["file"], _shell_safe(lines[0]["body"], 120)))
+    if active_records and not (is_exception and tail):
+        tail.append("Related records (to change one, reuse its --slot; never save one that contradicts it): ")
+        for r in list(active_records)[:4]:
+            item = '%s [%s] "%s"; ' % (r.get("slot"), r["id"], R.one_line(r.get("text", ""))[:60])
+            if len(core) + sum(len(x) + 1 for x in tail) + len(item) > BRIEF_MAX:
+                break
+            tail[-1] += item
+        tail[-1] = tail[-1].rstrip("; ")
+    return "\n".join([core] + tail)[:BRIEF_MAX]
 
 
 def _shell_safe(text, limit=160):
