@@ -12,6 +12,7 @@
 import contextlib
 import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -40,6 +41,15 @@ class SecretRefused(RuntimeError):
 
 class NeedsConsent(R.RecordError):
     """The change would replace a guarded record, which needs the person's consent."""
+
+
+def _exception_slot(rec):
+    """`legacy.money-integer-cents` for an exception in src/shop/legacy/** to `conventions.money-integer-cents`."""
+    first = rec["scope"][0][len("paths:"):].split(",")[0]
+    parts = [p for p in first.split("/") if p and not any(c in p for c in "*?[")]
+    folder = re.sub(r"[^a-z0-9_-]+", "-", (parts[-1] if parts else "paths").lower()).strip("-") or "paths"
+    topic = rec["slot"].split(".", 1)[1] if "." in rec["slot"] else rec["slot"]
+    return ("%s.%s" % (folder, topic))[:R.SLOT_MAX].rstrip("-_")
 
 
 class AddResult:
@@ -254,7 +264,7 @@ class Store:
         me = git_user(self.root)
         if not R.one_line(fields.get("who")):
             fields["who"] = "claude" if origin in ("agent", "observed") else (me or R.UNKNOWN)
-        elif origin in ("user", "adopted") and me and not R.one_line(fields.get("via")) \
+        elif origin == "user" and me and not R.one_line(fields.get("via")) \
                 and R.one_line(fields["who"]).casefold() != me.casefold():
             fields["via"] = me  # relayed: someone else decided, the person passed it on
         if fields.get("scope"):
@@ -267,12 +277,30 @@ class Store:
                 if target is None or target.get("status") not in R.LIVE:
                     raise R.RecordError("overrides %s: no current record has that id" % rec["overrides"])
             cur = rep.in_slot(rec["slot"])
+            if cur is not None and R.is_global(cur) and not rec.get("overrides") and rec.get("scope") \
+                    and all(x.startswith("paths:") for x in rec["scope"]):
+                # Rule H2: a folder rule saved into a global rule's slot is an exception to it, not its end.
+                rec["overrides"] = cur["id"]
+                rec["slot"] = _exception_slot(rec)
+                cur = rep.in_slot(rec["slot"])
             if cur is not None and cur["status"] == "active" and R.material(cur) == R.material(rec):
                 return AddResult("duplicate", cur, duplicate_of=cur["id"])
             norm = R.normalize_text(rec["text"])
             for other in rep.live():
                 if other["slot"] != rec["slot"] and R.normalize_text(other.get("text")) == norm:
                     return AddResult("duplicate", other, duplicate_of=other["id"])
+            if cur is None:
+                # The same instruction in other words, with the same scope, under another slot: it replaces
+                # that record instead of standing beside it (one current line per subject).
+                stems = R.content_stems(rec["text"])
+                scope = sorted(rec.get("scope") or ["global"])
+                for other in rep.live():
+                    if other["slot"] != rec["slot"] and sorted(other.get("scope") or ["global"]) == scope \
+                            and rec.get("overrides") != other["id"] \
+                            and R.near_duplicate(stems, R.content_stems(other.get("text"))):
+                        rec["slot"] = other["slot"]
+                        cur = other
+                        break
             if cur is not None and cur.get("guard") and cur["id"] not in set(consent or ()):
                 raise NeedsConsent("%s carries a guard; replacing it needs the person's consent (they type "
                                    "\"allow %s\")" % (cur["id"], cur["id"]))
@@ -283,6 +311,10 @@ class Store:
             if cur is not None:
                 events.append(self._event("set", cur["id"], session, "fields", {
                     "status": "superseded", "superseded_by": rid, "reason": "replaced by %s" % rid}))
+                # Rule H2 survives a new version: exceptions to the old record now point at the new one.
+                for other in rep.live():
+                    if other.get("overrides") == cur["id"] and other["id"] != rid:
+                        events.append(self._event("set", other["id"], session, "fields", {"overrides": rid}))
             self.append(events)
         saved = dict(events[0]["record"], id=rid)
         return AddResult("saved", saved, replaced=cur["id"] if cur is not None else None)

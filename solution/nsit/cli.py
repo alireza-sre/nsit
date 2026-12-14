@@ -1,4 +1,4 @@
-"""Command-line dispatch: `nsit hook | remember | why | list | forget | end | allow | sync | version`.
+"""Command-line dispatch: `nsit hook | remember | why | list | forget | end | audit | allow | sync | version`.
 
 The first line of every command's output is `nsit: <verb> …` (DESIGN.md section 11); the PostToolUse hook
 will turn it into the notice the person sees. Exit codes: 0 done (a refused duplicate included: nothing
@@ -53,8 +53,10 @@ def _parser():
     r.add_argument("--origin", default="user", help="user | agent | observed | adopted")
     r.add_argument("--who", help="who decided (default: git user.name; claude for agent and observed)")
     r.add_argument("--via", help="who relayed it (default: git user.name when --who names someone else)")
-    r.add_argument("--overrides", help="id of the broader record this one overrides in its scope")
+    r.add_argument("--overrides", help="id of the broader record this one overrides in its scope, or the text "
+                                       "of a hand-written CLAUDE.md line (nsit adopts it first)")
     r.add_argument("--location", help="for adopted lines: FILE:the line's text")
+    r.add_argument("--replaces", help="hand-written CLAUDE.md line that this record replaces")
     r.add_argument("--session", help="session id (default: $CLAUDE_CODE_SESSION_ID)")
 
     why = with_root(sub.add_parser("why", help="show a record with its reason, author, date and quote"))
@@ -78,6 +80,7 @@ def _parser():
     al.add_argument("id", help="record id, such as r7c2e10")
     al.add_argument("--session", help="session id")
 
+    with_root(sub.add_parser("audit", help="check duplicates, contradictions, stale anchors, overflow and secrets"))
     with_root(sub.add_parser("sync", help="rebuild CLAUDE.md block, rules files and RECORDS.md from the log"))
     return ap
 
@@ -102,6 +105,30 @@ def _commands(argv):
         from .state import get_active_session
         session = args.session or os.environ.get("CLAUDE_CODE_SESSION_ID", "") or get_active_session(store.root)
         consent = _turn_consent(store, session)
+        clean = {k: v for k, v in fields.items() if v not in (None, "", [])}
+        try:  # a bad field is refused before any hand-written line gets adopted
+            R.build(dict(clean, overrides=None, who=clean.get("who") or "check"), when="2000-01-01",
+                    session=session, names=store.names)
+        except R.RecordError as exc:
+            print("nsit: refused: %s" % exc)
+            return 2
+        handwritten = []
+        if args.replaces:
+            item, old = _adopt_handwritten(store, args.replaces, args.slot, session, consent)
+            if item is None:
+                print("note: --replaces matched no hand-written line in CLAUDE.md")
+            else:
+                handwritten.append(item)
+                if old is not None and old.get("status") in R.LIVE:
+                    fields["slot"] = old["slot"]  # the new record supersedes the adopted line: the chain survives
+        if args.overrides and not R.ID_RE.fullmatch(R.one_line(args.overrides).lower()):
+            # Rule H2 against a hand-written line: adopt it as the global record, then override that.
+            item, base = _adopt_handwritten(store, args.overrides, None, session, consent)
+            if item is None or base is None or base.get("status") not in R.LIVE:
+                print("nsit: refused: --overrides names no record id and no hand-written CLAUDE.md line")
+                return 2
+            handwritten.append(item)
+            fields["overrides"] = base["id"]
         try:
             res = store.add({k: v for k, v in fields.items() if v not in (None, "", [])},
                             session=session, consent=consent)
@@ -123,9 +150,14 @@ def _commands(argv):
                 where.append("prompts about " + s[6:])
             elif s.startswith("commands:"):
                 where.append("before commands " + s[9:])
-        print('nsit: saved %s %s "%s"%s%s' % (
+        print('nsit: saved %s %s "%s"%s%s%s' % (
             rec["id"], rec["kind"], rec["text"], " → " + ", ".join(where) if where else "",
-            " (replaces %s)" % res.replaced if res.replaced else ""))
+            " (replaces %s)" % res.replaced if res.replaced else "",
+            " (an exception to %s, which still holds everywhere else)" % rec["overrides"]
+            if rec.get("overrides") else ""))
+        for item in handwritten:
+            print("action required: nsit now keeps this hand-written line of %s; remove it with your Edit tool and "
+                  "change nothing else: %s" % (item["file"], item["raw_line"]))
         _report_notes(rpt, rec["id"])
         return 0
 
@@ -153,14 +185,22 @@ def _commands(argv):
     if args.cmd == "allow":
         return _cmd_allow(store, args.id, raw_session=args.session)
 
+    if args.cmd == "audit":
+        return _cmd_audit(store)
+
     if args.cmd == "sync":
-        rpt = regenerate(store)
         if not store.exists():
             print("nsit: sync: no records yet; nothing written")
             return 0
+        from .checks import run_checks
+
+        chk = run_checks(store, os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
+        rpt = regenerate(store)
         print("nsit: synced: %d file%s changed%s" % (
             len(rpt.changed), "" if len(rpt.changed) == 1 else "s",
             ": " + ", ".join(rpt.changed) if rpt.changed else ""))
+        for line in chk.notices:
+            print(line)
         _report_notes(rpt)
         return 0
     return 2
@@ -283,6 +323,67 @@ def _cmd_end(store, raw_id, reason, raw_session=None):
         return 2
     regenerate(store)
     print("nsit: ended %s (%s)" % (rid, checked["reason"]))
+    return 0
+
+
+def _adopt_handwritten(store, line, slot, session, consent):
+    """The hand-written CLAUDE.md line that `line` names, and the adopted record that carries it (adopting it
+    now if no record does yet). Returns `(line item or None, record or None)`."""
+    from . import records as R
+    from .checks import _adopted_location_lines, _slug, handwritten_claude_lines
+
+    want = R.normalize_text(str(line or "").lstrip("-* "))
+    want_stems = R.content_stems(line)
+    _rel, items = handwritten_claude_lines(store.root)
+    best = next((it for it in items if want and R.normalize_text(it["body"]) == want), None)
+    best = best or next((it for it in items if want and (want in R.normalize_text(it["body"])
+                                                         or R.normalize_text(it["body"]) in want)), None)
+    best = best or next((it for it in items if R.near_duplicate(want_stems, it["stems"])), None)
+    if best is None:
+        return None, None
+    rep = store.replay() if store.exists() else None
+    if rep is not None:
+        rec = _adopted_location_lines(rep).get(R.one_line(best["raw_line"]))
+        if rec is not None:
+            return best, rep.get(rec["id"])
+    fields = {"kind": "rule", "slot": R.one_line(slot).lower() or "conventions." + _slug(best["body"]),
+              "text": best["body"], "why": R.NOT_STATED, "origin": "adopted",
+              "location": "%s:%s" % (best["file"], best["raw_line"])}
+    try:
+        res = store.add(fields, session=session, consent=consent)
+    except R.RecordError:
+        return best, None
+    return best, res.record
+
+
+def _cmd_audit(store):
+    from .checks import audit_store
+
+    info = audit_store(store)
+    cm = info["claude_md"]
+    problems = []
+    for st in cm["stale"]:
+        problems.append("%s line %d: %s %s" % (cm["file"], st["item"]["line_no"], st["old_path"],
+                                               "moved to " + st["new_path"] if st["new_path"] else "doesn't exist"))
+    for group in cm["duplicates"]:
+        problems.append("%s lines %s say the same thing" % (cm["file"], ", ".join(str(i["line_no"]) for i in group)))
+    for mp in cm["misplaced"]:
+        problems.append("%s line %d is a rule for %s only" % (cm["file"], mp["item"]["line_no"], mp["folder"]))
+    for rid, why in info["stale_records"]:
+        problems.append("record %s is stale: %s" % (rid, why))
+    for a, b, shared in info["overlapping_records"]:
+        problems.append("records %s and %s overlap (%s) with no overrides link" % (a, b, ", ".join(shared[:4])))
+    for path, ids in info["overflow"].items():
+        problems.append("%s is over budget; not shown: %s" % (path, ", ".join(ids)))
+    for path in info["over_soft"]:
+        problems.append("%s is past 30 lines" % path)
+    for path in info["never_loaded_rules"]:
+        problems.append("%s has never loaded" % path)
+    if info["secret_lines"]:
+        problems.append("events.jsonl lines %s look secret" % ", ".join(map(str, info["secret_lines"])))
+    print("nsit: audit: %d finding%s" % (len(problems), "" if len(problems) == 1 else "s"))
+    for p in problems:
+        print("- " + store.redact(p))
     return 0
 
 

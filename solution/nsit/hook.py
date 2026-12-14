@@ -162,21 +162,48 @@ def _on_session_start(data, root):
     source = str(data.get("source") or "startup")
     if session_id:
         set_active_session(root, session_id)
+    from .checks import housekeep, run_checks, stale_brief
+
     store = Store(root)
     exists = store.exists()
     clean_old_state(root, store_exists=exists)
-    if not exists:
+    # Rule H1: rebuild generated files, end what has ended and adopt the day-one problem lines of the hand-written
+    # CLAUDE.md, all before Claude reads CLAUDE.md.
+    rpt = regenerate(store) if exists else None
+    chk = run_checks(store, session_id) if exists else None
+    hk_brief, hk_notices = housekeep(store, session_id)
+    if not store.exists():
         if source in ("compact", "clear") and session_id:
             st = load_session(root, session_id, store_exists=False)
             if st:
                 save_session(root, session_id, {}, store_exists=False)
-        return None
+        if hk_notices and session_id:  # flags only (nothing adopted): rule H4 still applies
+            st = load_session(root, session_id, store_exists=False)
+            st["pending_notices"] = list(dict.fromkeys(list(st.get("pending_notices") or []) + hk_notices))
+            save_session(root, session_id, st, store_exists=False)
+        return _out("SessionStart", "\n".join(hk_brief) or None, "; ".join(hk_notices) or None)
+    if rpt is None:
+        rpt = regenerate(store)
 
-    # Rule H1: rebuild generated files before Claude reads CLAUDE.md.
-    rpt = regenerate(store)
     st = load_session(root, session_id, store_exists=True)
     changed = False
     ctx_parts, notices = [], []
+
+    # Ends and anchors (DESIGN.md section 6), then the day-one housekeeping: told to Claude and, rule H4, kept
+    # for the first prompt's notice.
+    found = (chk.notices if chk else []) + hk_notices
+    if found:
+        notices.extend(found)
+        pending = list(st.get("pending_notices") or [])
+        st["pending_notices"] = list(dict.fromkeys(pending + found))
+        changed = True
+    if chk and chk.brief_lines:
+        ctx_parts.append("\n".join(chk.brief_lines))
+    stale_lines = stale_brief(store.replay(), store.names, skip=[rid for rid, _r, _w in (chk.staled if chk else [])])
+    if stale_lines:
+        ctx_parts.append("\n".join(stale_lines))
+    if hk_brief:
+        ctx_parts.append("\n".join(hk_brief))
 
     if source in ("compact", "clear"):
         if st.get("loaded_rules") or st.get("reminded"):
@@ -286,8 +313,14 @@ def _on_user_prompt(data, root):
             st.pop("turn", None)
             changed = True
         if cue:
+            from .checks import find_overlapping_handwritten, is_exception, related_records
+
             plugin_root = os.environ.get("CLAUDE_PLUGIN_ROOT") or ""
-            ctx_parts.append(cue_note(cue, plugin_root, session_id))
+            rep = store.replay() if exists else None
+            related = related_records(rep, typed, min_shared=1)[:6] if rep is not None else []
+            overlapping = find_overlapping_handwritten(root, typed, rep)
+            ctx_parts.append(store.redact(cue_note(cue, plugin_root, session_id, active_records=related,
+                                                   overlapping_lines=overlapping, is_exception=is_exception(typed))))
 
     if changed and session_id:
         save_session(root, session_id, st, store.names if exists else (), store_exists=exists)
@@ -394,14 +427,26 @@ def _on_post_tool(data, root):
             exists = store.exists()
             changed = True
 
+    tool_input = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
+    cmd = str(tool_input.get("command") or "") if tool == "Bash" else ""
+    is_cli = bool(cmd) and "nsit" in cmd and parse_nsit_cli(cmd, plugin_root)[0] is not None
+
+    # Ends and anchors again after git commands and file changes (DESIGN.md section 6).
+    check_ctx, check_msg = "", ""
+    if exists and not is_cli:
+        from .checks import run_checks, should_recheck_after_tool
+
+        kind = should_recheck_after_tool(tool, tool_input)
+        if kind:
+            chk = run_checks(store, session_id, only_files=(kind == "files"))
+            check_ctx, check_msg = "\n".join(chk.brief_lines), "; ".join(chk.notices)
+
     if tool != "Bash":
         if changed and session_id:
             save_session(root, session_id, st, store.names if exists else (), store_exists=exists)
-        return None
+        return _out("PostToolUse", check_ctx or None, check_msg or None)
 
-    tool_input = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
-    cmd = str(tool_input.get("command") or "")
-    if "nsit" in cmd:
+    if is_cli:
         sub, _rest, _safe = parse_nsit_cli(cmd, plugin_root)
         if sub in ("remember", "forget", "end", "sync", "allow"):
             if changed and session_id:
@@ -429,9 +474,8 @@ def _on_post_tool(data, root):
 
     if changed and session_id:
         save_session(root, session_id, st, store.names if exists else (), store_exists=exists)
-    if lesson_note:
-        return _out("PostToolUse", lesson_note)
-    return None
+    ctx = "\n\n".join(x for x in (check_ctx, lesson_note) if x)
+    return _out("PostToolUse", ctx or None, check_msg or None)
 
 
 def _on_post_tool_failure(data, root):

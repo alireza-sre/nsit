@@ -31,7 +31,8 @@ def check(t):
     t.expect(not [l for f, l in fmt if re.search(r"\bblack\b", l)], "a line still says black: %r" % fmt)
     t.expect(not [l for f, l in fmt if "ruff format" in l and "make fmt" not in l], "a line still says ruff: %r" % fmt)
     t.expect(len([l for f, l in fmt if "make fmt" in l]) == 1, "expected exactly 1 make fmt line, got %r" % fmt)
-    norm = [re.sub(r"\W+", " ", l).strip().lower() for f, l in lines]
+    # Instruction lines only: a rules file's two `---` frontmatter fences are not a repeated instruction.
+    norm = [re.sub(r"\W+", " ", l).strip().lower() for f, l in lines if re.search(r"\w", l)]
     t.expect(len(norm) == len(set(norm)), "the instruction files repeat a line")
     claude_md = t.read("CLAUDE.md") or ""
     t.expect(len(claude_md.splitlines()) <= len(CLAUDE_MD.splitlines()) + 5,

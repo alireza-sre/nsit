@@ -2,7 +2,7 @@
 
 nsit ("never say it twice") is a Claude Code plugin that gives Claude a project memory. It keeps what was agreed and why, ends a rule when its condition is met, brings each rule up only where it belongs, turns failures into lessons, keeps the instruction files short, and blocks a rule that keeps getting broken.
 
-Status: the store, records, `redact()` and generated files are built (block 4); the hooks are not. Checked against the Claude Code docs on 2026-12-14 (Claude Code 2.1.346): [hooks reference](https://code.claude.com/docs/en/hooks), [plugins reference](https://code.claude.com/docs/en/plugins-reference), [plugin components](https://code.claude.com/docs/en/plugins/components), [skills](https://code.claude.com/docs/en/skills), [headless mode](https://code.claude.com/docs/en/headless), [memory](https://code.claude.com/docs/en/memory), [permission modes](https://code.claude.com/docs/en/permission-modes), [plugin evals](https://code.claude.com/docs/en/plugin-evals). **Docs:** marks a place where the docs correct or sharpen the original brief. Section 17 lists them all. Open questions are in [PROGRESS.md](PROGRESS.md).
+Status: built through block 7 (store and records; hooks, cues and scope; guards and lessons; ends, staleness, housekeeping and overrides). `canaries` is next. Checked against the Claude Code docs on 2026-12-14 (Claude Code 2.1.346): [hooks reference](https://code.claude.com/docs/en/hooks), [plugins reference](https://code.claude.com/docs/en/plugins-reference), [plugin components](https://code.claude.com/docs/en/plugins/components), [skills](https://code.claude.com/docs/en/skills), [headless mode](https://code.claude.com/docs/en/headless), [memory](https://code.claude.com/docs/en/memory), [permission modes](https://code.claude.com/docs/en/permission-modes), [plugin evals](https://code.claude.com/docs/en/plugin-evals). **Docs:** marks a place where the docs correct or sharpen the original brief. Section 17 lists them all. Open questions are in [PROGRESS.md](PROGRESS.md).
 
 ## 1. The six jobs
 
@@ -157,6 +157,8 @@ When nsit checks: at every SessionStart; in PostToolUse after `git merge|pull|re
 - **Docs:** block-level HTML comments are stripped before CLAUDE.md reaches Claude, so the markers cost no context. Project-root CLAUDE.md is re-read after compaction, so the block survives `/compact`.
 - nsit rewrites only the bytes between its own markers. With no markers it appends the block at the end of the file. With duplicated markers or merge-conflict lines inside the block it rebuilds the block and says so ("repaired"). It never changes any other line, so nothing inside an HTML-comment-marked region such as `<!-- DO NOT EDIT -->` is touched.
 - A hand-written line that a record replaces (an `adopted` record that is superseded or ended) is not edited by the CLI. nsit asks Claude to make the change with its Edit tool, so the person sees the diff and accepts it.
+- **Day one (block 7).** Every SessionStart reads the hand-written bullet lines of CLAUDE.md (outside fences, protected regions and the block). Lines that say the same thing in other words become one `adopted` record; a line that opens "In `<folder>/`, …" becomes a record scoped to that folder; a line naming a moved file becomes a record with the path fixed and anchored to it. Adopting is the first save, so a project with nothing to fix stays untouched. A path that exists nowhere is only flagged. The brief lists the lines nsit now keeps and gives Claude one exact Edit (`old_string`, `new_string`) that removes them and changes nothing else; until they are gone, each session asks again without adopting twice. An adopted record's `who` is the line's `git blame` author.
+- **Replacing a hand-written line:** `remember --replaces '<line>'` adopts the line into the new record's slot, so the chain starts at the line. The CLI then tells Claude to remove that line with its Edit tool.
 - Order: guarded records first, then by recency. **Budget (block 4):** the block, and each rules file, holds at most 45 lines (150% of 30) and 10,000 characters. Records that don't fit are left out, the oldest unguarded first, and a last line points to RECORDS.md. `regenerate` reports them, and reports a block past 30 lines. The SessionStart brief then asks Claude to merge similar records without losing meaning; if it can't, Claude asks the person whether to raise the limit, giving a short pro and con.
 
 **Rules files.** `.claude/rules/nsit-<area>.md`, one per area and set of globs, with `paths:` frontmatter, a heading, and one line per record in the same format.
@@ -166,6 +168,8 @@ When nsit checks: at every SessionStart; in PostToolUse after `git merge|pull|re
 **Overrides (rule H2).** A record with a narrower scope can name the record it overrides (`overrides: r…`, set by `nsit remember --overrides`). Both stay active; the override renders on both sides:
 - the inherited line gets `(not in src/legacy/**: see r5d0b2a)`;
 - the overriding line says `In src/legacy/** this replaces r3f9a1c.`
+
+`remember --overrides` takes a record id or the text of a hand-written CLAUDE.md line, which nsit adopts first as the broader record. When the broader record gets a new version, its overrides move to the new one (a `set` in the same write). On an exception cue the note names the related global records.
 
 `nsit audit` lists active records whose scopes overlap and whose texts share a subject but have no `overrides` link, so Claude can ask the person which one wins.
 
@@ -317,13 +321,13 @@ Anything else gets no decision (the normal permission flow), never a deny.
 
 Skills also list `allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/bin/nsit" *)`. **Docs:** that variable is substituted in plugin skills, but the grant ends with the turn, so the hook approval is still needed for calls Claude makes after a hook note. The real gate for `allow` and `off` is in the CLI, which checks for the person's consent (section 9).
 
-**Store protection** (PreToolUse): deny Write and Edit to `.claude/nsit/**` and `.claude/rules/nsit-*.md`, and any Edit or Write of CLAUDE.md that changes the bytes between the nsit markers. The reason names the CLI command to use instead. Bash commands that name `.claude/nsit/` or an `nsit-` rules file and write (`rm`, `mv`, `cp`, `touch`, `>`, `sed -i`, `tee`, `truncate`, `git checkout --`, `git rm`) get the same deny. That check is best effort.
+**Store protection** (PreToolUse): deny Write and Edit to `.claude/nsit/**` and `.claude/rules/nsit-*.md`, and any Edit or Write of CLAUDE.md that changes the bytes between the nsit markers. The reason names the CLI command to use instead. An Edit or Write of CLAUDE.md that would change a `<!-- DO NOT EDIT -->` region is denied too (rule H5). Bash commands that name `.claude/nsit/` or an `nsit-` rules file and write (`rm`, `mv`, `cp`, `touch`, `>`, `sed -i`, `tee`, `truncate`, `git checkout --`, `git rm`) get the same deny. That check is best effort.
 
 ## 11. CLI
 
 `nsit hook | remember | why | list | forget | end | audit | sync | allow | off | on`
 
-- `remember --kind --slot --text --why [--quote] [--scope …] [--ends …] [--anchor …] [--guard …] [--origin] [--session] [--root]`: adds a record. If the slot is in use, the old record is superseded.
+- `remember --kind --slot --text --why [--quote] [--scope …] [--ends …] [--anchor …] [--guard …] [--origin] [--overrides <id|line>] [--replaces <line>] [--session] [--root]`: adds a record. If the slot is in use, the old record is superseded. So is a live record with the same scope that says the same thing in other words.
 - `why <id|words>`: a record with its reason, who, when and quote. `list [--all]`.
 - `forget <id>`: status `ended`, reason `forgotten`. `forget --purge <id>`: rewrites events.jsonl without the record's text (needs the person's consent). `end <id> --reason`.
 - `audit`: duplicates, active records that contradict each other, stale anchors, overflow, a secret scan of the store, rules files that never loaded, hand-written CLAUDE.md lines worth adopting.

@@ -66,6 +66,63 @@ def normalize_text(text):
     return re.sub(r"[\W_]+", " ", str(text or "").casefold()).strip()
 
 
+# ---- topic stems: how close two instructions are in subject (paths don't count) -----------------------
+
+STOPWORDS = frozenset({
+    "a", "an", "the", "is", "are", "be", "been", "being", "in", "on", "at", "to", "for", "of", "by",
+    "with", "from", "as", "and", "or", "but", "if", "when", "whenever", "while", "before", "after",
+    "into", "all", "any", "each", "every", "everywhere", "always", "only", "also", "that", "this",
+    "these", "those", "it", "its", "we", "you", "our", "do", "does", "use", "used", "using", "keep",
+    "make", "must", "should", "need", "needs", "now", "from", "then", "there", "here", "one", "please",
+    "thanks", "just", "so", "not", "no",
+})
+_PATHISH_EXTS = (".py", ".sh", ".js", ".ts", ".tsx", ".jsx", ".md", ".json", ".yaml", ".yml", ".toml",
+                 ".csv", ".txt", ".go", ".rs", ".rb", ".java", ".sql", ".html", ".css", ".cfg", ".ini")
+_STEM_WORD = re.compile(r"[a-z0-9]+")
+
+
+def _undouble(w):
+    """`formatt` -> `format`, `stopp` -> `stop`; `fall`, `miss` and `buzz` stay."""
+    return w[:-1] if len(w) >= 4 and w[-1] == w[-2] and w[-1] not in "aeioulsz" else w
+
+
+def stem_word(w):
+    w = w.lower()
+    if len(w) >= 6 and w.endswith("ing"):
+        return _undouble(w[:-3])
+    if len(w) >= 5 and w.endswith("ies"):
+        return w[:-3] + "y"
+    if len(w) >= 5 and w.endswith("es") and not w.endswith(("ses", "xes", "zes")):
+        return w[:-1] if w.endswith(("ces", "tes", "les", "res", "pes")) else w[:-2]
+    if len(w) >= 4 and w.endswith("s") and not w.endswith("ss"):
+        return w[:-1]
+    if len(w) >= 5 and w.endswith("ed"):
+        return _undouble(w[:-2])
+    return w
+
+
+def content_stems(text):
+    """Significant word stems of an instruction. Path-like tokens (with `/` or a file extension) are left out,
+    so two rules about different subjects in the same folder don't look alike."""
+    out = set()
+    for tok in re.split(r"[\s`'\"()\[\],;:]+", str(text or "")):
+        low = tok.lower().strip(".")
+        if not low or "/" in low or low.endswith(_PATHISH_EXTS):
+            continue
+        for w in _STEM_WORD.findall(low):
+            if len(w) >= 3 and w not in STOPWORDS:
+                out.add(stem_word(w))
+    return frozenset(out)
+
+
+def near_duplicate(a_stems, b_stems):
+    """Two instructions say the same thing in other words."""
+    if len(a_stems) < 3 or len(b_stems) < 3:
+        return False
+    inter = len(a_stems & b_stems)
+    return inter / float(min(len(a_stems), len(b_stems))) >= 0.75 and inter / float(len(a_stems | b_stems)) >= 0.5
+
+
 def _line(value, name, limit, names, required=True):
     s = redact(one_line(value), names)
     if not s:

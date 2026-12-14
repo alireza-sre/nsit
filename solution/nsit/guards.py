@@ -16,7 +16,7 @@ import shlex
 
 from . import records as R
 from .redact import redact
-from .render import BEGIN, END, _order, claude_md_path, regenerate
+from .render import BEGIN, END, _order, claude_md_path, protected_regions, regenerate
 from .scope import _cmd_pattern_matches, _strip_env_prefix, path_matches, project_rel_path
 
 SAFE_SUBCOMMANDS = frozenset({"remember", "why", "list", "forget", "end", "audit", "sync"})
@@ -231,6 +231,17 @@ def _deny_store():
     }
 
 
+def _deny_protected(rel):
+    """Rule H5: a CLAUDE.md edit that would change a `<!-- DO NOT EDIT -->` region."""
+    reason = ("nsit: that edit would change the <!-- DO NOT EDIT --> region of %s, which must stay byte-identical. "
+              "Edit only the lines outside it, or ask the person to change that region themselves." % rel)
+    return {
+        "hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                               "permissionDecisionReason": reason},
+        "systemMessage": "nsit: kept the protected region of %s unchanged" % rel,
+    }
+
+
 def protect_store(tool_name, tool_input, root, cwd, is_nsit_call=False):
     """Return a PreToolUse deny response if the tool call directly modifies nsit's managed files, else None."""
     if not isinstance(tool_input, dict):
@@ -260,6 +271,8 @@ def protect_store(tool_name, tool_input, root, cwd, is_nsit_call=False):
                     return _deny_store()
             elif BEGIN in after_text or END in after_text:
                 return _deny_store()
+            if existing and protected_regions(after_text) != protected_regions(existing):
+                return _deny_protected(rel)
         return None
 
     if tool_name == "Bash" and not is_nsit_call:

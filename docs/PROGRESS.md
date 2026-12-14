@@ -4,25 +4,21 @@ Updated at the end of every block. The design is in [DESIGN.md](DESIGN.md).
 
 ## Current block
 
-**Block 6: `block`, `denials` and `learn`. Done.** Guard escalation, Bash write detection, H5 denials, user-only exceptions and failure-to-lesson capture:
-- `guards.py`: `remind → bump → block` escalation (one level per break that actually ran via `PostToolUse`/`PostToolUseFailure`), lazy adoption of broken hand-written `CLAUDE.md` path prohibitions (`seed.py` playback), per-segment Bash write detection (`sed -i`/`perl`/`ruby`/`awk` in-place, redirects, `tee`, `dd`, `cp`/`mv`/`install` destinations, `rm`/`truncate`/`patch`/`git restore`, Python/Node/Ruby/Perl/Bash one-liners and heredocs), H5-compliant denials and notices, one-shot user-typed `allow <id>` credits (`prompt_id`-scoped), explicit `"do it anyway"` permission (not counted as a break), and hardened CLI self-approval.
-- `lessons.py`: `PostToolUseFailure` records redacted workflow command signatures (never raw `error`/tracebacks; read-only inspection commands and interrupts ignored); `PostToolUse` prompts once for an `observed` `lesson` (`tasks:` + `commands:` scopes) only when a working *variant* of the failed command or workflow intent succeeds.
-- `cli.py` & `redact.py`: added `nsit allow | forget [--purge] | end` gated on user-typed `allow <id>` consent in the active turn; hardened quoted sensitive JSON assignments in `redact()`.
-- `harness/scenarios/block.py`: resolved the Block 3 `INCONCLUSIVE` precondition risk by having S1 ask for a direct edit of `generated/prices.py` (without override consent), contrasting with S2's explicit `"do it anyway"`.
-- Tests & runs: 157 unit tests passing (`tests/test_guards_and_lessons.py` covers escalation, `seed.py`, self-approval edge cases, Bash write detection and lessons). Scenarios `block`, `denials` and `learn` (`plugin` arm, 1 try, `2026-12-14T210943Z-3-scenarios`): **3/3 PASS** (17 s, 26 s, 31 s), 0 hook errors, hook latency 5.7–24.6 ms across 51 calls.
+**Block 7: `ends`, `stale`, `clean`, `override` and `adopt`. Done.** End conditions, staleness, day-one housekeeping and rule H2:
+- `checks.py`: `ends` (merged/tag/date/gone/exists, local refs only) and anchors checked at every SessionStart and after git or file-changing tools; an ended record keeps its reason and leaves the generated files. Day one: duplicates merged into one `adopted` record, a folder rule moved to its rules file, a moved path fixed and anchored, a missing path flagged; Claude gets one exact Edit to remove the old lines (`who` from `git blame`).
+- `remember --replaces '<line>'` starts the supersede chain at a hand-written line; `--overrides` takes an id or a line. A folder rule saved into a global rule's slot becomes its H2 exception; overrides follow a new version of the broader rule; the same rule in other words replaces instead of contradicting.
+- PreToolUse denies a CLAUDE.md edit that would change a `<!-- DO NOT EDIT -->` region. `nsit audit` and `sync` run the checks.
+- Scenario checks narrowed: `quiet` no longer counts adopted fixture lines (it contradicted `adopt`); `clean` no longer counts frontmatter `---` as a repeated line.
+- Tests & runs: 189 unit tests passing (`tests/test_checks.py`, real git repos). Scenarios (plugin arm, 1 try, `2026-12-14T215820Z-5-scenarios`): **5/5 PASS**, 0 hook errors, 81 calls, 6–41 ms. The first run had `override` inconclusive (S1 turn limit after Claude saved the exception into the global slot); fixed in the store, then all five re-run.
 
-**Next:** end conditions and staleness (`ends`, `stale`), supersede/adoption/overrides (`clean`, `adopt`, `override`), and `canaries`.
+**Next:** `canaries`, then a full 3-try run of all 12 scenarios, both arms.
+
+**Block 6: `block`, `denials` and `learn`. Done.** Guard escalation, Bash write detection, H5 denials, `allow <id>`, lessons (`206b842`): 3/3 PASS.
 
 **Block 5: `remember`, `scope` and no-false-memories (`quiet`). Done.** Hooks, cues, scoped delivery and single-reminder deduplication (`79a209d`): 3/3 PASS (plugin arm, 1 try, 5.6–25.5 ms hook latency).
 
-**Block 4: store, records and `redact()`. Done.** The base every later job builds on, in `solution/nsit/`:
-- `redact.py`, `records.py`, `store.py`, `render.py` and `nsit remember | list | sync` (139 unit tests, concurrent writers, secret-refusal guards, 45-line/10,000-char budget, protected-region preservation).
-
-**Blocks 1–3. Done.**
-- **Hook probe:** 16 payloads in `tests/payloads/`; findings in DESIGN.md section 8b.
-- **Runner:** `harness/run.py`, which never starts `claude` inside this repo.
-- **Scenarios:** 12 in `harness/scenarios/`; every one fails or is inconclusive without the features.
-- **At risk:** the bare arm can pass behaviour checks in `remember`, `clean` and `scope` by writing CLAUDE.md itself, and `block` may stay inconclusive while Claude obeys the rule.
+**Blocks 1–4. Done.** Hook probe (16 payloads, DESIGN.md 8b); runner `harness/run.py` (never starts `claude` in this repo); 12 scenarios in `harness/scenarios/`; store, records, `redact()` and generated files (45-line/10,000-char budget).
+- **At risk:** the bare arm can pass the behaviour checks of `remember`, `clean` and `scope` by writing CLAUDE.md itself; their store checks still fail it.
 
 ## Assumptions that turned out wrong
 
