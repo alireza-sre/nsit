@@ -1,7 +1,6 @@
 # Progress
 
 Updated at the end of every block. The design is in [DESIGN.md](DESIGN.md).
-
 ## Current block
 
 **Block 8: secrets, hardening, briefings, README. Done, except CI and the scenario runs (skipped by the owner's call).**
