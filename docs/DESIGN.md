@@ -15,15 +15,38 @@ Status: design only, no code yet. Checked against the Claude Code docs on 2026-1
 | Keep the instructions clean | One active record per `slot`: a new record in a used slot supersedes the old one. Generated files are rebuilt from the log. The block holds at most 30 lines. `audit` finds duplicates and contradictions. |
 | Stop a rule being broken again | A record can carry a `guard`: remind → bump → block, one level up per break. |
 
+## Decisions (confirmed by the owner, 2026-12-14)
+
+Each area was put to the owner with alternatives; these are the choices kept and why.
+
+| Area | Choice | Why | Alternatives turned down |
+|---|---|---|---|
+| Storage | Append-only `.claude/nsit/events.jsonl` in the project, committed; records rebuilt by replay; local state in gitignored `state/` | Keeps who/when/why and the supersede chain; branches merge with `merge=union`; the team shares one memory | One current-state file (no history, same-line merge conflicts); store outside the repo in `~/.claude/plugins/data/` (memory doesn't travel with the repo, CLI can't find it from Bash); SQLite (binary, can't diff or merge) |
+| Delivery | Split by scope: global → CLAUDE.md block, paths → `.claude/rules/nsit-*.md`, tasks and commands → hooks | Uses Claude Code's own loading; the person sees where each rule went; global rules survive compaction | Hooks only (invisible, gone with the plugin, nothing to show for "keep instructions clean"); files only (can't target a task or a command) |
+| Capture | Regex cues on the person's typed text → a note asks Claude to save through the CLI; one Stop nudge; failure-then-fix → lesson; `/nsit:remember` | No added cost or latency; the main session writes good text with full context | Explicit only (misses decisions made in passing, which job 1 scores); a model classifying every prompt (cost and delay on each prompt, breaks "no model calls") |
+| Enforcement | PreToolUse guards: remind → bump (refuse the first try) → block; one level per break; `allow <id>` typed by the person | Says why; graded; works in every permission mode | Native deny rules in `.claude/settings.json` (protected file, no reason shown, team-wide); `ask` at bump (denied in `-p`, nearly always accepted in the final round) |
+| Model use | None by the plugin; the main session writes, merges and audits | No cost, no latency, no network call to explain, deterministic hooks | Prompt hooks (cost on every prompt); a helper agent (tokens at Claude's discretion). A helper agent stays an option for overflow merging and `/nsit:audit` |
+| Tests | pytest (units, recorded hook inputs) + `harness/` (multi-session `claude -p` under try-plugin's conditions, 3 tries, no-plugin arm); deterministic checks first, a model judge only for behaviour | Tests the real loop across sessions, as the judges will see it | `claude plugin eval` alone (no project CLAUDE.md or `.claude/` in its runs, single session); checks without a judge (can't tell whether Claude followed the rule) |
+| Python | Developed on 3.15; code stays runnable on 3.9+ and is tested on both | Hooks run the judges' `python3`, which is often 3.9–3.13; code that needs 3.15 would fail silently there | Require 3.15 (plugin silently inactive on most machines) |
+
+Answers to the design's open questions, now part of the design:
+- **Purge:** `nsit forget --purge <id>` rewrites events.jsonl without the record's text (section 5).
+- **`.env`:** nsit may read variable *names* from `.env*` files, in memory only, never values and never saved; `redact()` hides the value next to any of those names (section 14).
+- **Overflow:** the CLAUDE.md block may grow past 30 lines; past 45 (150%) Claude is asked to merge similar records without losing meaning; if it can't, it asks the person whether to raise the limit, with a short pro and con (section 7).
+- **`merged:`** misses squash and rebase merges and never fetches: accepted.
+- **Off:** two switches, the committed `.claude/nsit/OFF` (whole team) and the local `.claude/nsit/state/OFF` (just this clone).
+- **SessionStart rebuild** and **rules in a subdirectory:** the owner expects the rebuild to reach the same session and root rules to reach subdirectory sessions, with lower-level rules overriding inherited ones. Both are checked in harness/; the docs only promise that conflicting instructions may be followed either way, so nsit avoids writing conflicting rules.
+- **Consent** for `allow`, `off` and removing a guard: the person types `allow <id>` or `nsit off` in their own prompt.
+
 ## 2. Ground rules
 
-- **Engine:** one CLI, Python 3.15 standard library only. Every hook calls it.
+- **Engine:** one CLI, Python standard library only, developed on 3.15 and runnable on 3.9+. Every hook calls it.
 - **No model calls** by the plugin: no `prompt` or `agent` hooks, no API calls. Hooks detect and deliver; the main Claude session writes every record through the CLI.
 - **No network calls.** Git checks use local refs only; nsit never runs `git fetch`.
 - **Fail open:** every hook catches every error, logs it without the input text and exits 0, printing nothing on stdout after an error.
-- **Secrets:** every saved string goes through one `redact()`. Raw prompts, tool output and transcripts are never saved. The plugin never opens `.env*` files. A secret kept between sessions is a hard failure (section 14).
+- **Secrets:** every saved string goes through one `redact()`. Raw prompts, tool output and transcripts are never saved. The plugin reads only variable names from `.env*` files, in memory, never values. A secret kept between sessions is a hard failure (section 14).
 - **Lazy:** nothing is written into the project until the first record is saved.
-- **Off switch:** `.claude/nsit/OFF` makes every hook exit 0 at once, silently. `nsit off` / `nsit on` toggle it.
+- **Off switch:** `.claude/nsit/OFF` (committed, whole team) or `.claude/nsit/state/OFF` (local) makes every hook exit 0 at once, silently. `nsit off [--local]` / `nsit on [--local]` toggle them.
 
 ## 3. Files
 
@@ -70,7 +93,7 @@ CLAUDE.md                        managed block between <!-- nsit:begin --> and <
 - **Project root**, the same rule for hooks and CLI: start at `$CLAUDE_PROJECT_DIR` (hooks) or the current directory (CLI). Take the nearest ancestor that holds `.claude/nsit/`; else the git top level; else the start directory. A `--root` flag overrides it for the CLI.
 - **Locking:** **Docs:** hooks for parallel tool calls run concurrently. Every write to the store takes `fcntl.flock` on `state/lock`. Each event is one `write()` of one line with `O_APPEND`.
 - **Speed:** PreToolUse runs before every matched tool call. Its fast path is: OFF file? no store? → exit at once, importing only `json`, `os` and `sys`.
-- **Python 3.15:** the macOS Command Line Tools ship 3.15; this machine has a newer one. Tests run on 3.15 too: no `match`, no `X | Y` types at runtime.
+- **Python:** developed on 3.15, but hooks run the judges' `python3`, and the macOS Command Line Tools ship 3.9. So the code stays 3.9-compatible (no `match`, no `X | Y` types at runtime) and tests run on 3.9 and 3.15.
 
 ## 5. Store
 
@@ -114,7 +137,7 @@ CLAUDE.md                        managed block between <!-- nsit:begin --> and <
 
 | `ends` | True when |
 |---|---|
-| `merged:<branch>` | the tip of `<branch>` (local, or `origin/<branch>` as last fetched) is an ancestor of the default branch (`origin/HEAD`, else `main`, else `master`). A squash or rebase merge doesn't show up this way (PROGRESS, open question) |
+| `merged:<branch>` | the tip of `<branch>` (local, or `origin/<branch>` as last fetched) is an ancestor of the default branch (`origin/HEAD`, else `main`, else `master`). A squash or rebase merge doesn't show up this way; accepted limit |
 | `tag:<glob>` | `git tag --list <glob>` prints something |
 | `date:YYYY-MM-DD` | today, local time, is that date or later |
 | `gone:<path>` / `exists:<path>` | the path is missing / present. nsit only checks whether it exists, never reads it |
@@ -133,7 +156,7 @@ When nsit checks: at every SessionStart; in PostToolUse after `git merge|pull|re
 - **Docs:** block-level HTML comments are stripped before CLAUDE.md reaches Claude, so the markers cost no context. Project-root CLAUDE.md is re-read after compaction, so the block survives `/compact`.
 - nsit rewrites only the bytes between its own markers. With no markers it appends the block at the end of the file. With duplicated markers or merge-conflict lines inside the block it rebuilds the block and says so ("repaired"). It never changes any other line, so nothing inside an HTML-comment-marked region such as `<!-- DO NOT EDIT -->` is touched.
 - A hand-written line that a record replaces (an `adopted` record that is superseded or ended) is not edited by the CLI. nsit asks Claude to make the change with its Edit tool, so the person sees the diff and accepts it.
-- Order: guarded records first, then by recency. What doesn't fit in 30 lines is reported by `audit` and named in the SessionStart brief (PROGRESS, open question).
+- Order: guarded records first, then by recency. The block may run past 30 lines. Past 45 lines (150%), the SessionStart brief asks Claude to merge similar records without losing meaning; if it can't, Claude asks the person whether to raise the limit, giving a short pro and con.
 
 **Rules files.** `.claude/rules/nsit-<area>.md`, one per area and set of globs, with `paths:` frontmatter, a heading, and one line per record in the same format.
 - **Docs:** a path-scoped rule loads when Claude uses Read, Write or Edit on a matching file, or `cat`/`head` on one file. Grep, Glob and other Bash commands don't load it. Patterns are relative to the project root. After compaction the rule is gone until the next matching access. Rules load only when `project` is among `--setting-sources`; try-plugin passes `project,local`.
@@ -216,7 +239,7 @@ Skills also list `allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/bin/nsit" *
 
 - `remember --kind --slot --text --why [--quote] [--scope …] [--ends …] [--anchor …] [--guard …] [--origin] [--session] [--root]`: adds a record. If the slot is in use, the old record is superseded.
 - `why <id|words>`: a record with its reason, who, when and quote. `list [--all]`.
-- `forget <id>`: status `ended`, reason `forgotten`. `end <id> --reason`.
+- `forget <id>`: status `ended`, reason `forgotten`. `forget --purge <id>`: rewrites events.jsonl without the record's text (needs the person's consent). `end <id> --reason`.
 - `audit`: duplicates, active records that contradict each other, stale anchors, overflow, a secret scan of the store, rules files that never loaded, hand-written CLAUDE.md lines worth adopting.
 - `sync`: run the checks and rebuild the generated files (what SessionStart does).
 - The first line of output is always `nsit: <verb> <id> …`; PostToolUse reads it for the notice.
@@ -242,12 +265,12 @@ Skills also list `allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/bin/nsit" *
 - `redact()` runs on every string before it is written anywhere: events, generated files, state, logs. It runs again when rendering, so a pattern added later also cleans old text in the outputs.
 - Patterns: everything `./check` looks for (`sk-`/`sk-ant-`, GitHub, npm, AWS, Slack, private keys, URL credentials, Bearer), plus JWTs, `key|token|secret|password = value` assignments, and long high-entropy strings next to those words.
 - Never saved: prompts, tool output, transcripts. nsit never opens `transcript_path`. Session state holds flags, ids, times and redacted command signatures.
-- The plugin never opens a file whose name starts with `.env`; `exists:` and `gone:` only check that the path exists.
+- From `.env*` files the plugin reads variable names only, in memory, never values, and never saves the list. `redact()` hides whatever follows one of those names (`NAME=…`, `NAME: …`). A bare value with no name next to it still gets through. `exists:` and `gone:` only check that a path exists.
 - Tests push secrets in through every door (prompt, command line, error output, CLI arguments, quote) and assert that none reach any file under `.claude/`, CLAUDE.md, the temp state or the logs.
 
 ## 15. Tests
 
-**`tests/` (pytest), on Python 3.15 and current:** units (replay, redact, render, ends, guards, approval parser, cue regexes) and hook runs on recorded stdin inputs for every event, asserting the stdout JSON and the files written.
+**`tests/` (pytest), on Python 3.9 and 3.15:** units (replay, redact, render, ends, guards, approval parser, cue regexes) and hook runs on recorded stdin inputs for every event, asserting the stdout JSON and the files written.
 
 **`harness/` (stdlib Python):** scenarios of several sessions, each in a fresh `mktemp -d` folder with a scripted fixture repo, 3 tries each, with and without the plugin, then a model judge. Every session runs under try-plugin's conditions plus what `-p` needs:
 
