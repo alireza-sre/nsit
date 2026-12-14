@@ -4,12 +4,26 @@ Updated at the end of every block. The design is in [DESIGN.md](DESIGN.md).
 
 ## Current block
 
-**Block 2: test runner. Waiting for the owner's choice** between our own runner, `claude plugin eval`, or both. Requirements: fresh project per try; sessions that continue or start fresh, with shell steps between them; Sonnet pinned; nsit and every other loaded plugin recorded; every assistant message read; our denials recognized; transcripts and a project snapshot per try; n tries in parallel; a no-plugin arm; failed setup counts as "inconclusive". Done when a smoke scenario passes and its saved output proves the plugin loaded.
+**Block 2: test runner. Done.** The owner chose option A, our own runner, over `claude plugin eval`.
+- **Files:** `harness/run.py`, scenarios in `harness/scenarios/`, and `harness/claudelib.py`, which it shares with `probe.py`. DESIGN.md section 15 has the details.
+- **Behaviour:**
+  - a fresh git project in `/tmp` per try;
+  - sessions that start fresh or continue, with shell steps between them;
+  - Sonnet pinned, 15 turns, 1 try per arm by default (the full run uses `--tries 3`);
+  - `plugin` and `bare` arms, run in parallel;
+  - every assistant message read, denials and notices recognized in their real form;
+  - per try: streams, transcripts, `messages.md`, a snapshot after every step, and nsit's hook-call log;
+  - pass, fail or inconclusive.
+- **Smoke scenario:**
+  - S1 runs `nsit version`;
+  - a shell step writes a marker file;
+  - S2 continues S1 and reads the marker;
+  - S3 starts fresh and remembers nothing.
+- **Result:** PASS in both arms; the run cost about $0.17. `harness/evidence/smoke.json` (sanitized) shows `nsit` among the loaded plugins, `nsit version` printing `nsit 0.1.0`, and nsit's hook log with SessionStart, UserPromptSubmit, PreToolUse, PostToolUse and Stop. In the bare arm, nsit is absent and `nsit` exits 127.
+- **Checked offline:** a failed setup step gives INCONCLUSIVE (exit 2) before any model call.
+- **New fact:** the set of built-in plugins varies between runs (`cc-plugin-easel` loaded in one run, not in another).
 
-Since block 1:
-- Python is 3.15; older versions are a bonus.
-- Never amend or rewrite git history.
-- The findings are now design rules H1–H12 in DESIGN.md section 8b.
+**Next (proposed):** store, records and `redact()`, with pytest units that use `tests/payloads/`.
 
 **Block 1: hook probe. Done** (commit `2ef9752`). The probe plugin records raw hook I/O when `NSIT_PROBE_DIR` is set. `harness/probe.py` drove 5 `claude -p` sessions; 16 payloads are in `tests/payloads/`, and DESIGN.md section 8b has the results.
 
@@ -27,11 +41,7 @@ Since block 1:
 7. **"try-plugin conditions load only this plugin."** Built-in plugins (such as `cc-plugin-agents-md`) still load.
 8. **"`globs` echoes the frontmatter."** `src/**` is reported as `["src"]`.
 
-Confirmed as designed: exec-form `args` substitution; `nsit` on the Bash PATH with the plugin variables unset there; `additionalContext` from every event; hook `allow` in `-p` Manual mode; deny holds, with no PostToolUse after it; PostToolUseFailure on a non-zero exit; PreCompact stdout survives; `stop_hook_active`; path rules load on Read and vanish at compaction; CLAUDE.md is re-read after compaction.
-
-New and useful:
-- `prompt_id` is shared by every hook in a turn, which ties `allow <id>` to the turn exactly.
-- The Edit `tool_response` contains the whole original file: never store it.
+What was confirmed, and what was new and useful (`prompt_id` per turn; the Edit response holds the whole file), is in DESIGN.md section 8b, as rules H1–H12.
 
 ## Decisions
 
@@ -39,14 +49,10 @@ All are in the DESIGN.md "Decisions" table. Storage: append-only events.jsonl, r
 
 ## Differences from the design brief
 
-See DESIGN.md section 17 for the corrections that came from the docs, and the list above for those that came from measurement. Filled in where the brief was silent:
-- Self-approval is pinned to the plugin root.
-- Before the first record, state lives in the temp dir.
-- Hand-written CLAUDE.md lines are changed only through Claude's Edit tool.
-- `merge=union` and `flock` protect the store.
+Corrections from the docs are in DESIGN.md section 17; corrections from measurement are in the list above. Filled in where the brief was silent: self-approval pinned to the plugin root; state in the temp dir before the first record; hand-written CLAUDE.md lines changed only through Claude's Edit tool; `merge=union` and `flock` on the store.
 
 ## Open questions
 
 - Is SessionStart's `systemMessage` shown in the interactive UI? (Check by hand with `./try-plugin`.)
-- Does the built-in `cc-plugin-agents-md` change the AGENTS.md trap (DESIGN.md section 7)? To check in block 2.
-- The marketplace owner is still "Your name". The owner should set it.
+- Does the built-in `cc-plugin-agents-md` change the AGENTS.md trap (DESIGN.md section 7)? To check with a runner scenario.
+- The owner has set the marketplace owner, author and license in their own uncommitted change, which my commits leave out.

@@ -21,8 +21,9 @@ import sys
 import tempfile
 import time
 
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PLUGIN = os.path.join(REPO, "solution")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from claudelib import REPO, PLUGIN, claude_cmd, clean_env  # noqa: E402
+
 PAYLOADS = os.path.join(REPO, "tests", "payloads")
 
 
@@ -146,19 +147,8 @@ def build_project():
     return proj
 
 
-def clean_env(extra):
-    """A launch from a plain shell: no variables from this Claude session, plus try-plugin's settings."""
-    env = {k: os.environ[k] for k in ("HOME", "PATH", "USER", "LANG", "LOGNAME", "SHELL") if k in os.environ}
-    env["TERM"] = "dumb"
-    env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
-    env["ENABLE_CLAUDEAI_MCP_SERVERS"] = "false"
-    env.update(extra)
-    return env
-
-
 def claude(prompt, cwd, env, model, extra_args, out_path):
-    cmd = ["claude", "-p", prompt, "--setting-sources", "project,local", "--plugin-dir", PLUGIN,
-           "--output-format", "stream-json", "--verbose", "--model", model] + extra_args
+    cmd = claude_cmd(prompt, model, extra_args=extra_args)
     t0 = time.time()
     with open(out_path, "w", encoding="utf-8") as fh:
         res = subprocess.run(cmd, cwd=cwd, env=env, stdout=fh, stderr=subprocess.PIPE, text=True, timeout=600)

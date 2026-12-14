@@ -356,21 +356,43 @@ Skills also list `allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/bin/nsit" *
 
 **`tests/` (pytest), on Python 3.15:** units (replay, redact, render, ends, guards, approval parser, cue regexes) and hook runs on recorded stdin inputs for every event, asserting the stdout JSON and the files written.
 
-**`harness/` (stdlib Python):** scenarios of several sessions, each in a fresh `mktemp -d` folder with a scripted fixture repo, 3 tries each, with and without the plugin, then a model judge. Every session runs under try-plugin's conditions plus what `-p` needs:
+**`harness/run.py` (stdlib Python; the owner chose our own runner over `claude plugin eval`).** It runs a scenario's steps in a fresh git project under `/tmp`, once per try and arm. A scenario is `harness/scenarios/<name>.py`:
+- `FILES`: the fixture.
+- `STEPS`: `session(name, prompt, resume=<earlier session> | None, tools=[…])` and `shell(cmd)`.
+- `check(t)`: `t.require(…)` makes the try inconclusive when false; `t.expect(…)` makes it fail.
+
+Every session runs under try-plugin's conditions plus what `-p` needs, from a clean environment:
 
 ```
-env -u CLAUDE_CODE_PLUGIN_DIRS CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 ENABLE_CLAUDEAI_MCP_SERVERS=false \
+CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 ENABLE_CLAUDEAI_MCP_SERVERS=false \
   claude -p "<prompt>" --setting-sources project,local --plugin-dir "<abs>/solution" \
-  --output-format stream-json --verbose --permission-mode acceptEdits [--allowedTools "…"] [--resume <id>]
+  --output-format stream-json --verbose --model sonnet --max-turns 15 \
+  --permission-mode acceptEdits [--allowedTools "…"] [--resume <id>]
 ```
 
-The no-plugin arm drops `--plugin-dir`. The harness follows rules H7 and H12. It starts each child from a clean environment, which works even from inside a Claude Code session. The judge is a separate `claude -p` call in an empty folder, given a rubric, the final replies and the files. Every run is a real model call on the user's own plan.
+- **Arms:** `plugin` and `bare` (no `--plugin-dir`). Defaults are 1 try per arm while building; the full run uses `--tries 3`. Tries run in parallel (`--jobs`, at most 4 by default).
+- **Model:** pinned to Sonnet. The hook probe stays on Haiku.
+- **Plugins (rule H12):** every session records the plugins from its `init` event, built-in ones included; the set varies between runs. In the plugin arm, nsit missing is a **fail**; in the bare arm, nsit present is **inconclusive**. In the plugin arm the runner also sets `NSIT_PROBE_DIR`, so nsit's own hook log proves which hooks ran.
+- **Reading (rule H7):** every assistant message, every tool call and result, our denials (`PreToolUse:<Tool> hook error: Blocked by project record r…` or `nsit…`), notices (`<Event>[:<Tool>] says: nsit…`) and raw `hook_response` events.
+- **Inconclusive** means the test didn't happen:
+  - a fixture or shell step failed;
+  - a session ended on an API error, a timeout or the turn limit;
+  - a resume didn't continue the session;
+  - the model wasn't Sonnet;
+  - a `require` in the scenario was false.
+- **Kept per try**, in `harness/runs/<time>-<scenario>/<arm>/try-<n>/` (gitignored):
+  - each session's stream, Claude Code's own transcript, a readable `messages.md` and stderr;
+  - a snapshot of the project, plus `git status` and log, after every step;
+  - nsit's hook-call log and `result.json`.
+  `summary.json` sits beside the tries. `harness/evidence/` holds sanitized copies worth committing.
+- **Exit code:** 0 when all tries pass, 1 on any fail, 2 when some try is inconclusive and none failed.
+- **Judge:** a model judge, for behaviour that string checks can't settle, comes later. It will be a separate `claude -p` call in an empty folder, given a rubric and every assistant message and file. Every run is a real model call on the owner's plan.
 
 **Docs:**
 - Never `--bare`: it skips the hooks of a plugin loaded with `--plugin-dir`.
 - `-p` starts in Manual mode, where any call that would prompt is denied, and a hook's `ask` is denied too. The scenario's tools need a permission mode or `--allowedTools`; nsit's CLI has to get through on the hook's own approval.
 - Hooks run in `-p` without the trust dialog. A folder under `/tmp` has no CLAUDE.md above it.
-- `claude plugin eval` already does 3 runs, a no-plugin baseline and a model judge. But each run is one session in a temp workspace where no project `.claude/` or `CLAUDE.md` loads, which is exactly where nsit writes. It can't replace `harness/`. It is still useful for single-session checks, such as whether a skill triggers.
+- `claude plugin eval` already does several runs, a no-plugin baseline and a model judge. But each run is one session in an empty workspace where no project `.claude/` or `CLAUDE.md` loads, even one its setup script wrote. That is exactly where nsit writes, and its Bash runs in a sandbox. So it can't replace `harness/`. It may later cover single-session checks, such as whether a skill triggers.
 
 Scenarios, at least one per job: a decision in passing returns next session; `merged:` and `date:` end a rule; a path rule shows up only in its folder; a failing command becomes a lesson that prevents the same failure; a changed decision replaces its line; a rule broken twice gets blocked; plus a secret scenario and an AGENTS.md-only repo.
 
