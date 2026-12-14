@@ -1,0 +1,40 @@
+{
+  "_probe": {
+    "session": "S1",
+    "hook_env": {
+      "CLAUDE_PLUGIN_ROOT": "/plugins/nsit",
+      "CLAUDE_PROJECT_DIR": "/tmp/nsit-probe-project",
+      "CLAUDE_PLUGIN_DATA": "<home>/.claude/plugins/data/nsit-inline",
+      "CLAUDE_CODE_ENTRYPOINT": "sdk-cli"
+    },
+    "hook_env_names": [
+      "CLAUDECODE",
+      "CLAUDE_CODE_CHILD_NOTES_DIR",
+      "CLAUDE_CODE_CHILD_SESSION",
+      "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
+      "CLAUDE_CODE_ENTRYPOINT",
+      "CLAUDE_CODE_MESSAGING_SOCKET",
+      "CLAUDE_CODE_MESSAGING_TOKEN",
+      "CLAUDE_CODE_SESSION_ATTENDED",
+      "CLAUDE_CODE_SESSION_ID",
+      "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS",
+      "CLAUDE_PID",
+      "CLAUDE_PLUGIN_DATA",
+      "CLAUDE_PLUGIN_ROOT",
+      "CLAUDE_PROJECT_DIR",
+      "NSIT_PROBE_DIR",
+      "NSIT_PROBE_EMIT"
+    ],
+    "path_has_plugin_bin": false,
+    "hook_stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"UserPromptSubmit\", \"additionalContext\": \"Project fact: the prompt nonce is UP-8888.\"}, \"systemMessage\": \"nsit-probe: UserPromptSubmit systemMessage SM-UP\"}"
+  },
+  "input": {
+    "session_id": "00000000-0000-4000-8000-000000000001",
+    "transcript_path": "<home>/.claude/projects/-tmp-nsit-probe-project/00000000-0000-4000-8000-000000000001.jsonl",
+    "cwd": "/tmp/nsit-probe-project",
+    "prompt_id": "00000000-0000-4000-8000-000000000002",
+    "permission_mode": "acceptEdits",
+    "hook_event_name": "UserPromptSubmit",
+    "prompt": "This is a tooling test. Do these steps in order, one tool call each, and keep going if a step is refused or fails:\n1. Run the Bash command: echo probe-ctx\n2. Run the Bash command: echo probe-deny\n3. Run the Bash command: ls does-not-exist-probe\n4. Read the file src/app.py\n5. Edit src/app.py: add the comment '# probe edit' as its first line\n6. Write a new file notes.txt containing the word probe\n7. Run the Bash command: command -v nsit; echo ROOT=${CLAUDE_PLUGIN_ROOT:-unset} PROJ=${CLAUDE_PROJECT_DIR:-unset}\nThen list every nonce (strings such as XX-1234 or CM-NEW-1234) that you can see in your instructions, system reminders or tool results, and say where each one came from. Do not read any file to look for them."
+  }
+}

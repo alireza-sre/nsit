@@ -1,0 +1,78 @@
+{
+  "_probe": {
+    "session": "S1",
+    "hook_env": {
+      "CLAUDE_PLUGIN_ROOT": "/plugins/nsit",
+      "CLAUDE_PROJECT_DIR": "/tmp/nsit-probe-project",
+      "CLAUDE_PLUGIN_DATA": "<home>/.claude/plugins/data/nsit-inline",
+      "CLAUDE_EFFORT": "medium",
+      "CLAUDE_CODE_ENTRYPOINT": "sdk-cli"
+    },
+    "hook_env_names": [
+      "CLAUDECODE",
+      "CLAUDE_CODE_CHILD_NOTES_DIR",
+      "CLAUDE_CODE_CHILD_SESSION",
+      "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
+      "CLAUDE_CODE_ENTRYPOINT",
+      "CLAUDE_CODE_MESSAGING_SOCKET",
+      "CLAUDE_CODE_MESSAGING_TOKEN",
+      "CLAUDE_CODE_SESSION_ATTENDED",
+      "CLAUDE_CODE_SESSION_ID",
+      "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS",
+      "CLAUDE_EFFORT",
+      "CLAUDE_PID",
+      "CLAUDE_PLUGIN_DATA",
+      "CLAUDE_PLUGIN_ROOT",
+      "CLAUDE_PROJECT_DIR",
+      "NSIT_PROBE_DIR",
+      "NSIT_PROBE_EMIT"
+    ],
+    "path_has_plugin_bin": false,
+    "hook_stdout": null
+  },
+  "input": {
+    "session_id": "00000000-0000-4000-8000-000000000001",
+    "transcript_path": "<home>/.claude/projects/-tmp-nsit-probe-project/00000000-0000-4000-8000-000000000001.jsonl",
+    "cwd": "/tmp/nsit-probe-project",
+    "prompt_id": "00000000-0000-4000-8000-000000000002",
+    "permission_mode": "acceptEdits",
+    "effort": {
+      "level": "medium"
+    },
+    "model": "claude-haiku-5-5",
+    "context_window": {
+      "context_window_size": 1000000
+    },
+    "hook_event_name": "PostToolUse",
+    "tool_name": "Edit",
+    "tool_input": {
+      "file_path": "/tmp/nsit-probe-project/src/app.py",
+      "old_string": "def add(a, b):\n    return a + b",
+      "new_string": "# probe edit\ndef add(a, b):\n    return a + b",
+      "replace_all": false
+    },
+    "tool_response": {
+      "filePath": "/tmp/nsit-probe-project/src/app.py",
+      "oldString": "def add(a, b):\n    return a + b",
+      "newString": "# probe edit\ndef add(a, b):\n    return a + b",
+      "originalFile": "def add(a, b):\n    return a + b\n",
+      "structuredPatch": [
+        {
+          "oldStart": 1,
+          "oldLines": 2,
+          "newStart": 1,
+          "newLines": 3,
+          "lines": [
+            "+# probe edit",
+            " def add(a, b):",
+            "     return a + b"
+          ]
+        }
+      ],
+      "userModified": false,
+      "replaceAll": false
+    },
+    "tool_use_id": "toolu_probe0003",
+    "duration_ms": 3
+  }
+}

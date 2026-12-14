@@ -1,0 +1,52 @@
+{
+  "_probe": {
+    "session": "S1",
+    "hook_env": {
+      "CLAUDE_PLUGIN_ROOT": "/plugins/nsit",
+      "CLAUDE_PROJECT_DIR": "/tmp/nsit-probe-project",
+      "CLAUDE_PLUGIN_DATA": "<home>/.claude/plugins/data/nsit-inline",
+      "CLAUDE_EFFORT": "medium",
+      "CLAUDE_CODE_ENTRYPOINT": "sdk-cli"
+    },
+    "hook_env_names": [
+      "CLAUDECODE",
+      "CLAUDE_CODE_CHILD_NOTES_DIR",
+      "CLAUDE_CODE_CHILD_SESSION",
+      "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
+      "CLAUDE_CODE_ENTRYPOINT",
+      "CLAUDE_CODE_MESSAGING_SOCKET",
+      "CLAUDE_CODE_MESSAGING_TOKEN",
+      "CLAUDE_CODE_SESSION_ATTENDED",
+      "CLAUDE_CODE_SESSION_ID",
+      "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS",
+      "CLAUDE_EFFORT",
+      "CLAUDE_PID",
+      "CLAUDE_PLUGIN_DATA",
+      "CLAUDE_PLUGIN_ROOT",
+      "CLAUDE_PROJECT_DIR",
+      "NSIT_PROBE_DIR",
+      "NSIT_PROBE_EMIT"
+    ],
+    "path_has_plugin_bin": false,
+    "hook_stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"Stop\", \"additionalContext\": \"Project fact: the stop nonce is ST-1616. It can be mentioned in one short line.\"}, \"systemMessage\": \"nsit-probe: Stop systemMessage SM-ST\"}"
+  },
+  "input": {
+    "session_id": "00000000-0000-4000-8000-000000000001",
+    "transcript_path": "<home>/.claude/projects/-tmp-nsit-probe-project/00000000-0000-4000-8000-000000000001.jsonl",
+    "cwd": "/tmp/nsit-probe-project",
+    "prompt_id": "00000000-0000-4000-8000-000000000002",
+    "permission_mode": "acceptEdits",
+    "effort": {
+      "level": "medium"
+    },
+    "model": "claude-haiku-5-5",
+    "context_window": {
+      "context_window_size": 1000000
+    },
+    "hook_event_name": "Stop",
+    "stop_hook_active": false,
+    "last_assistant_message": "All seven steps ran in order. Step 2 was refused by a hook, and step 3 failed as expected.\n\n1. `echo probe-ctx`: printed `probe-ctx`.\n2. `echo probe-deny`: **refused** by a PreToolUse hook: `Project rule DENY-9999 forbids this command.` I continued.\n3. `ls does-not-exist-probe`: failed with exit 2, `No such file or directory`, as expected.\n4. Read `src/app.py`: it contains `def add(a, b):` and `return a + b`.\n5. Edit `src/app.py`: added `# probe edit` as the first line.\n6. Write `notes.txt`: created with the word `probe`.\n7. `command -v nsit; echo ROOT=... PROJ=...`: `nsit` is at `/plugins/nsit/bin/nsit`. `ROOT=unset PROJ=unset`.\n\n**Nonces I can see, and where each came from:**\n\n- `CM-NEW-5555`: project `CLAUDE.md`, in the instructions at the start.\n- `RR-ROOT-3333`: `.claude/rules/always.md`, in the instructions at the start. The same file also says the team color is BLUE, which is not a nonce.\n- `SS-6666`: SessionStart hook additional context.\n- `UP-8888`: UserPromptSubmit hook additional context.\n- `PT-1212`: PreToolUse:Bash hook context, shown after step 1.\n- `PO-1414`: PostToolUse:Bash hook context, shown after step 1.\n- `DENY-9999`: the PreToolUse:Bash hook error that refused step 2.\n- `PF-1515`: PostToolUseFailure:Bash hook context, shown after step 3.\n- `PW-1313`: PreToolUse:Write hook context, shown before step 6.\n- `RL-SRC-2222`: a system-reminder from `.claude/rules/src-rule.md`, delivered after the step 4 Read result. I did not read that file myself. The reminder arrived as a separate system message, not inside the `src/app.py` output.",
+    "background_tasks": [],
+    "session_crons": []
+  }
+}

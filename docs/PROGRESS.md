@@ -4,44 +4,53 @@ Updated at the end of every block. The design is in [DESIGN.md](DESIGN.md).
 
 ## Current block
 
-**Block 1: hook probe. In progress.** Goal: replace assumptions about hooks with facts. Smallest plugin that registers every planned hook event and records raw input/output when an env var is set; trigger each event in a disposable project. Done when tests/payloads/ has one sanitized example per event, DESIGN.md has a "Hook I/O" section, and wrong assumptions are listed here.
+**Block 1: hook probe. Done.** The probe plugin (`solution/hooks/hooks.json`, `bin/nsit`, `nsit/{cli,hook}.py`) registers all 8 planned events. It records raw I/O only when `NSIT_PROBE_DIR` is set; otherwise it does nothing and exits 0. `harness/probe.py run` drove 5 `claude -p` sessions (Haiku, Claude Code 2.1.346) in a throwaway `/tmp` project. All 8 events fired, giving 16 variants. `probe.py sanitize` wrote them to `tests/payloads/`, and DESIGN.md has a new section 8b "Hook I/O".
 
-**Done before it:** block 0 (design); plugin renamed to `nsit` in both manifests (validate passes; marketplace owner still "Your name"); decision review: the owner confirmed every recommended choice.
+**Next (block 2, proposed):** store, records and redact, with pytest units that use `tests/payloads/`.
+
+## Assumptions that turned out wrong
+
+1. **"A SessionStart rebuild may reach only the next session."** Wrong: a CLAUDE.md written by the `startup` hook is the one Claude reads in that session.
+2. **"Lower-level rules override inherited ones"** (owner's answer 7). Claude Code doesn't do this. Root and `sub/` rules both load, and Claude reports the conflict without choosing. nsit must write overrides out explicitly (DESIGN.md "Decisions").
+3. **"InstructionsLoaded logs every load, with reason `compact` after compaction."**
+   - It doesn't fire at a fresh start for CLAUDE.md or always-on rules.
+   - After compaction its reason is `session_start`.
+   - The load log is reliable for path rules only, and it is cleared at SessionStart `compact`.
+4. **"SessionStart `systemMessage` is shown to the person."** In `-p` it isn't emitted as a notice; it appears only in the raw `hook_response`. The other events' messages show as `"<Event>[:<Tool>] says: …"`. Interactive display is unverified, so SessionStart notices are repeated later in the session.
+5. **"Claude reads a deny reason as a plain reason."** It arrives as `PreToolUse:Bash hook error: <reason>`, so the reason must open with what happened.
+6. **"`-p` `result` is Claude's answer."** After a Stop continuation, `result` is only the continuation's reply. The harness and judge must read every assistant message.
+7. **"try-plugin conditions load only this plugin."** Built-in plugins (such as `cc-plugin-agents-md`) still load.
+8. **"`globs` echoes the frontmatter."** `src/**` is reported as `["src"]`.
+
+Confirmed as designed: exec-form `${CLAUDE_PLUGIN_ROOT}` in `args`. Also:
+- Bare `nsit` is on the Bash PATH, and the plugin variables are unset in Bash.
+- `additionalContext` reaches Claude from every event that has it.
+- Hook `allow` gets a command through `-p` Manual mode.
+- Deny holds, and no PostToolUse follows it.
+- PostToolUseFailure fires on a non-zero exit with `error: "Exit code N\n<stderr>"`.
+- PreCompact plain stdout survives compaction.
+- The Stop continuation sets `stop_hook_active`.
+- Path rules load on Read and vanish at compaction.
+- CLAUDE.md is re-read after compaction.
+
+New and useful:
+- `prompt_id` is shared by every hook in a turn, which ties `allow <id>` to the turn exactly.
+- The Edit `tool_response` contains the whole original file: never store it.
 
 ## Decisions
 
-All in DESIGN.md, "Decisions" table, with reasons and the alternatives turned down:
-- Storage: append-only events.jsonl in the project, committed, replayed.
-- Delivery: split by scope (CLAUDE.md block, `nsit-*.md` rules, hooks).
-- Capture: regex cues → Claude saves via the CLI; one Stop nudge; failure-then-fix lessons.
-- Enforcement: PreToolUse guards remind → bump → block; `allow <id>` typed by the person.
-- Model use: none by the plugin. Tests: pytest + multi-session harness, judge only for behaviour.
-- Python: developed on 3.15, runnable and tested on 3.9+.
-
-## What changed in this update
-
-- DESIGN.md: new "Decisions" section; the open-question answers are folded into the design:
-  `forget --purge`; `.env` variable names only (in memory) for `redact()`; overflow past 45 lines (150%) → Claude merges, else asks to raise the limit;
-  `merged:` limits accepted; local off at `.claude/nsit/state/OFF`; consent by typed `allow <id>` / `nsit off`.
-- DESIGN.md: Python line corrected (the macOS Command Line Tools ship 3.9, not 3.15).
+All are in the DESIGN.md "Decisions" table. Storage: append-only events.jsonl, replayed. Delivery: split by scope. Capture: regex cues, then Claude calls the CLI, with one Stop nudge. Enforcement: remind, then bump, then block, with `allow <id>` typed by the person. No model calls. Tests: pytest plus the multi-session harness. Python: 3.9-compatible, tested on 3.9 and 3.15.
 
 ## Differences from the design brief
 
-From the docs (DESIGN.md section 17):
-- Hooks run in exec form. Remind = no permission decision (`allow` would skip the person's prompt).
-- Bare `nsit` counts as nsit's own call (`bin/` is on the Bash PATH).
-- A new CLAUDE.md in an AGENTS.md-only repo starts with `@AGENTS.md`.
-- The "saved" notice comes from PostToolUse on the CLI call. PostToolUse also covers Edit, Write and NotebookEdit.
-- SessionStart also runs on `compact`; PreCompact answers with plain stdout.
-- Cues come only from typed text: not pasted blocks, not automatic turns.
-- The harness never uses `--bare`; `claude plugin eval` can't replace it.
-
-Filled in where the brief was silent or contradicted itself:
-- Self-approval pinned to this plugin's root; refuses `$`, `&`, `<`, newlines, leading `VAR=`; never covers `allow`, `off`, `on` or ending a guarded record.
-- Before the first record, hook session state lives in the temp dir.
+See DESIGN.md section 17 for the corrections that came from the docs, and the list above for those that came from measurement. Filled in where the brief was silent:
+- Self-approval is pinned to the plugin root.
+- Before the first record, state lives in the temp dir.
 - Hand-written CLAUDE.md lines are changed only through Claude's Edit tool.
-- `merge=union` on events.jsonl; `flock` on every write.
+- `merge=union` and `flock` protect the store.
 
 ## Open questions
 
-None open. To verify in harness/: a CLAUDE.md rebuilt at SessionStart reaches the same session; root `.claude/rules/` reach a session started in a subdirectory, and lower-level rules win.
+- Is SessionStart's `systemMessage` shown in the interactive UI? (Check by hand with `./try-plugin`.)
+- Does the built-in `cc-plugin-agents-md` change the AGENTS.md trap (DESIGN.md section 7)? To check in block 2.
+- The marketplace owner is still "Your name". The owner should set it.
