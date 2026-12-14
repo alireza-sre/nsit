@@ -38,7 +38,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from claudelib import REPO, PLUGIN, Stream, claude_cmd, clean_env, transcript_path  # noqa: E402
+from claudelib import (REPO, PLUGIN, RUN_PREFIX, Stream, check_cwd, claude_cmd, clean_env,  # noqa: E402
+                       remove_run_transcripts, run_claude, transcript_path)
 
 RUNS = os.path.join(REPO, "harness", "runs")
 SCENARIOS = os.path.join(REPO, "harness", "scenarios")
@@ -119,12 +120,19 @@ class Try:
         }
         with open(os.path.join(self.out, "result.json"), "w", encoding="utf-8") as fh:
             json.dump(result, fh, indent=2)
-        if self.project and not self.opts.keep_projects:
+        if self.project and not self.opts.keep_projects and _outside_repo(self.project):
+            # Transcripts are copied after each session; resumes need the originals until the try ends.
+            removed = remove_run_transcripts(self.project)
             shutil.rmtree(self.project, ignore_errors=True)
+            if removed:
+                result["removed_transcripts"] = removed.replace(os.path.expanduser("~"), "~")
+                with open(os.path.join(self.out, "result.json"), "w", encoding="utf-8") as fh:
+                    json.dump(result, fh, indent=2)
         return result
 
     def _build_project(self):
-        self.project = tempfile.mkdtemp(prefix="nsit-run-%s-" % self.scenario.NAME, dir="/tmp")
+        self.project = tempfile.mkdtemp(prefix="%s%s-" % (RUN_PREFIX, self.scenario.NAME), dir="/tmp")
+        check_cwd(self.project)
         for rel, content in getattr(self.scenario, "FILES", {}).items():
             path = os.path.join(self.project, rel)
             os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -158,8 +166,7 @@ class Try:
         t0 = time.time()
         try:
             with open(stream_path, "w", encoding="utf-8") as fh:
-                proc = subprocess.run(cmd, cwd=self.project, env=self._env(), stdout=fh,
-                                      stderr=subprocess.PIPE, text=True, timeout=step["timeout"])
+                proc = run_claude(cmd, self.project, self._env(), fh, step["timeout"])
             code, stderr = proc.returncode, proc.stderr
         except subprocess.TimeoutExpired as exc:
             code, stderr = None, "timeout after %ss" % step["timeout"]
@@ -201,6 +208,7 @@ class Try:
             raise Inconclusive("%s: nsit loaded in the bare arm" % name)
 
     def _shell(self, step, name):
+        check_cwd(self.project)
         try:
             r = subprocess.run(["bash", "-c", step["cmd"]], cwd=self.project, env=clean_env(),
                                capture_output=True, text=True, timeout=step["timeout"])
@@ -224,6 +232,14 @@ class Try:
         if not os.path.isdir(d):
             return []
         return [n.split("-", 2)[2][:-5] for n in sorted(os.listdir(d)) if n.endswith(".json")]
+
+
+def _outside_repo(path):
+    try:
+        check_cwd(path)
+        return True
+    except Exception:
+        return False
 
 
 class _StopTry(Exception):

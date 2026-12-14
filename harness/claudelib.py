@@ -5,9 +5,13 @@ Used by harness/probe.py (hook probe) and harness/run.py (scenario runner).
 import json
 import os
 import re
+import shutil
+import subprocess
 
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPO = os.path.realpath(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PLUGIN = os.path.join(REPO, "solution")
+# Folder-name prefix of the throwaway projects harness/run.py creates in /tmp.
+RUN_PREFIX = "nsit-run-"
 
 # What nsit's own output looks like once Claude Code has wrapped it (DESIGN.md 8b, rules H5 and H7).
 HOOK_DENIAL = re.compile(r"^PreToolUse:(?P<tool>[\w-]+) hook error: (?P<reason>.*)\Z", re.S)
@@ -38,10 +42,55 @@ def claude_cmd(prompt, model, with_plugin=True, extra_args=()):
     return cmd + list(extra_args)
 
 
+class RepoCwdRefused(RuntimeError):
+    """A claude session was about to start with its working folder inside this repo."""
+
+
+def check_cwd(cwd):
+    """Refuse any working folder inside this repo (symlinks resolved). Returns the resolved folder.
+
+    A session started here would load the repo's own CLAUDE.md and settings, and write into .worklog/.
+    No cwd means the current folder, which is checked the same way.
+    """
+    real = os.path.realpath(cwd if cwd is not None else os.getcwd())
+    if real == REPO or real.startswith(REPO + os.sep):
+        raise RepoCwdRefused("refusing to start claude in %s: it is inside the nsit repo; use a folder in /tmp"
+                             % real)
+    return real
+
+
+def run_claude(cmd, cwd, env, stdout, timeout):
+    """The only way the harness starts claude. Checks the working folder first."""
+    check_cwd(cwd)
+    return subprocess.run(cmd, cwd=cwd, env=env, stdout=stdout, stderr=subprocess.PIPE, text=True,
+                          timeout=timeout)
+
+
+def transcript_dir(project_dir):
+    """The folder where Claude Code keeps the transcripts of sessions started in project_dir."""
+    slug = re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(project_dir))
+    return os.path.join(os.path.expanduser("~"), ".claude", "projects", slug)
+
+
 def transcript_path(project_dir, session_id):
     """Where Claude Code keeps a session's own transcript."""
-    slug = re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(project_dir))
-    return os.path.join(os.path.expanduser("~"), ".claude", "projects", slug, session_id + ".jsonl")
+    return os.path.join(transcript_dir(project_dir), session_id + ".jsonl")
+
+
+def remove_run_transcripts(project_dir):
+    """Delete ~/.claude/projects/<slug> for a project the runner created, and nothing else.
+
+    Only a folder named -tmp-nsit-run-* that belongs to a /tmp/nsit-run-* project is removed.
+    Returns the removed path, or None.
+    """
+    real = os.path.realpath(project_dir)
+    if not os.path.basename(real).startswith(RUN_PREFIX) or os.path.dirname(real) != os.path.realpath("/tmp"):
+        return None
+    d = transcript_dir(real)
+    if not os.path.basename(d).startswith("-tmp-" + RUN_PREFIX) or not os.path.isdir(d):
+        return None
+    shutil.rmtree(d)
+    return d
 
 
 def _text_of(content):

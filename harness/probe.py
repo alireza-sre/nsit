@@ -22,7 +22,7 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from claudelib import REPO, PLUGIN, claude_cmd, clean_env  # noqa: E402
+from claudelib import REPO, PLUGIN, claude_cmd, clean_env, run_claude  # noqa: E402
 
 PAYLOADS = os.path.join(REPO, "tests", "payloads")
 
@@ -151,7 +151,7 @@ def claude(prompt, cwd, env, model, extra_args, out_path):
     cmd = claude_cmd(prompt, model, extra_args=extra_args)
     t0 = time.time()
     with open(out_path, "w", encoding="utf-8") as fh:
-        res = subprocess.run(cmd, cwd=cwd, env=env, stdout=fh, stderr=subprocess.PIPE, text=True, timeout=600)
+        res = run_claude(cmd, cwd, env, fh, 600)
     session = None
     with open(out_path, encoding="utf-8") as fh:
         for line in fh:

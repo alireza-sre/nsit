@@ -386,6 +386,8 @@ CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 ENABLE_CLAUDEAI_MCP_SERVERS=false \
   - nsit's hook-call log and `result.json`.
   `summary.json` sits beside the tries. `harness/evidence/` holds sanitized copies worth committing.
 - **Exit code:** 0 when all tries pass, 1 on any fail, 2 when some try is inconclusive and none failed.
+- **Never in this repo (code guard).** Every `claude` launch goes through `claudelib.run_claude`, which refuses a working folder inside the repo, symlinks resolved. Shell steps and project cleanup are checked the same way. A session started here would load the repo's CLAUDE.md and write into `.worklog/`. `tests/test_harness_guard.py` proves the guard without starting anything.
+- **Transcript cleanup.** Once a try ends and its transcripts are copied, the runner deletes `~/.claude/projects/-tmp-nsit-run-*`, but only the folder of the project it created. `--keep-projects` keeps both the project and its transcripts.
 - **Judge:** a model judge, for behaviour that string checks can't settle, comes later. It will be a separate `claude -p` call in an empty folder, given a rubric and every assistant message and file. Every run is a real model call on the owner's plan.
 
 **Docs:**

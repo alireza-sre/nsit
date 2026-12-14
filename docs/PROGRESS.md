@@ -14,16 +14,16 @@ Updated at the end of every block. The design is in [DESIGN.md](DESIGN.md).
   - every assistant message read, denials and notices recognized in their real form;
   - per try: streams, transcripts, `messages.md`, a snapshot after every step, and nsit's hook-call log;
   - pass, fail or inconclusive.
-- **Smoke scenario:**
-  - S1 runs `nsit version`;
-  - a shell step writes a marker file;
-  - S2 continues S1 and reads the marker;
-  - S3 starts fresh and remembers nothing.
+- **Smoke scenario:** fresh, shell step, continue, fresh.
 - **Result:** PASS in both arms; the run cost about $0.17. `harness/evidence/smoke.json` (sanitized) shows `nsit` among the loaded plugins, `nsit version` printing `nsit 0.1.0`, and nsit's hook log with SessionStart, UserPromptSubmit, PreToolUse, PostToolUse and Stop. In the bare arm, nsit is absent and `nsit` exits 127.
 - **Checked offline:** a failed setup step gives INCONCLUSIVE (exit 2) before any model call.
 - **New fact:** the set of built-in plugins varies between runs (`cc-plugin-easel` loaded in one run, not in another).
 
-**Next (proposed):** store, records and `redact()`, with pytest units that use `tests/payloads/`.
+**Since block 2:**
+- The harness refuses to start `claude` inside this repo; this is a code guard, proven by `tests/test_harness_guard.py` (12 tests).
+- The runner deletes its own `~/.claude/projects/-tmp-nsit-run-*` folders after copying the transcripts.
+
+**Block 3: acceptance scenarios. Waiting for the owner's OK** on the list. One or more scenarios per README job, plus H2 overrides, secret canaries and H5 denials, on a shared sample project. Done when each scenario has run once per arm and every one fails or is inconclusive, with nothing failing for runner reasons. The store comes after the scenarios.
 
 **Block 1: hook probe. Done** (commit `2ef9752`). The probe plugin records raw hook I/O when `NSIT_PROBE_DIR` is set. `harness/probe.py` drove 5 `claude -p` sessions; 16 payloads are in `tests/payloads/`, and DESIGN.md section 8b has the results.
 
