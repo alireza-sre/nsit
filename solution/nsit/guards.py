@@ -308,7 +308,7 @@ _SCRIPT_WRITE_CALLS = re.compile(
 )
 _QUOTED_STR = re.compile(r"""(['"])([^'"\n]{1,240})\1""")
 _DIRECT_MUTATE_PROGS = frozenset({"rm", "rmdir", "unlink", "shred", "truncate", "touch", "patch", "tee"})
-_DEST_LAST_PROGS = frozenset({"cp", "mv", "install"})
+_DEST_LAST_PROGS = frozenset({"cp", "mv", "install", "ln", "rsync", "scp"})
 
 
 def _split_bash_segments(command):
@@ -508,9 +508,74 @@ def bash_writes_to_path(command, glob_pat, root, cwd=None):
     if not isinstance(command, str) or not command.strip() or not glob_pat:
         return False
     cwd = cwd or root
-    for seg in _split_bash_segments(command):
+    segments = _split_bash_segments(command)
+    for seg in segments:
+        toks = _safe_tokens(seg.split("\n", 1)[0].strip("( )"))
+        if toks and toks[0] in ("cd", "pushd") and len(toks) <= 2:
+            # Later segments run in that folder: `cd generated && sed -i … prices.py`.
+            dest = toks[1] if len(toks) == 2 else "~"
+            if dest.startswith(("~", "$", "-")):
+                cwd = root  # unknown: a write later still has to name the path from the project root
+            else:
+                cwd = os.path.normpath(os.path.join(cwd, dest))
+            continue
         if _segment_writes_to_glob(seg, glob_pat, root, cwd):
             return True
+        if _find_or_xargs_writes(toks, segments, glob_pat, root, cwd):
+            return True
+    return False
+
+
+_FIND_EXPR_START = re.compile(r"^(?:-|\(|\)|!)")
+
+
+def _dir_may_hold(d, glob_pat, root, cwd):
+    """Could a file under folder `d` match the guard's glob?"""
+    rel = project_rel_path(root, cwd, d.rstrip("/") or ".")
+    if rel is None:
+        return False
+    rel = rel.strip("/")
+    if rel in ("", "."):
+        return True
+    g = glob_pat[2:] if glob_pat.startswith("./") else glob_pat
+    return path_matches(rel + "/_probe", glob_pat) or path_matches(rel, glob_pat) or g.startswith(rel + "/")
+
+
+def _writes(tokens):
+    """Does this command (as tokens) write the files it is given?"""
+    if not tokens:
+        return False
+    prog = os.path.basename(tokens[0])
+    head = " ".join(tokens)
+    return bool(prog in _DIRECT_MUTATE_PROGS or prog in _DEST_LAST_PROGS or _INPLACE_EDIT.search(head)
+                or (prog == "git" and len(tokens) > 1 and tokens[1] in ("checkout", "restore", "rm")))
+
+
+def _find_or_xargs_writes(tokens, segments, glob_pat, root, cwd):
+    """`find <dirs> … -delete | -exec <writer> {} …`, and `… | xargs <writer>` fed paths named in the command."""
+    if not tokens:
+        return False
+    prog = os.path.basename(tokens[0])
+    if prog == "find":
+        starts = []
+        for t in tokens[1:]:
+            if _FIND_EXPR_START.match(t):
+                break
+            starts.append(t)
+        rest = tokens[1 + len(starts):]
+        writes = "-delete" in rest
+        for flag in ("-exec", "-execdir", "-ok", "-okdir"):
+            if flag in rest and _writes(rest[rest.index(flag) + 1:]):
+                writes = True
+        return writes and any(_dir_may_hold(d, glob_pat, root, cwd) for d in (starts or ["."]))
+    if prog == "xargs":
+        args = list(tokens[1:])
+        while args and args[0].startswith("-"):  # xargs's own options, some with a value
+            args = args[2:] if args[0] in ("-n", "-I", "-L", "-P", "-d", "-s", "-E") else args[1:]
+        if _writes(args):
+            named = [t for seg in segments for t in _safe_tokens(seg.split("\n", 1)[0]) if not t.startswith("-")]
+            return any(_matches_target(t, glob_pat, root, cwd) or _dir_may_hold(t, glob_pat, root, cwd)
+                       for t in named if "/" in t or os.path.exists(os.path.join(cwd, t)))
     return False
 
 

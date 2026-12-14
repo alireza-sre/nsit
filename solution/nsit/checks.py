@@ -18,6 +18,7 @@ import json
 import os
 import re
 import subprocess
+import time
 
 from . import records as R
 from .guards import _split_bash_segments
@@ -45,6 +46,9 @@ _KNOWN_EXTS = frozenset({
 _SKIP_WALK_DIRS = frozenset({".git", ".claude", "__pycache__", "node_modules", ".venv", "venv", ".tox",
                              ".mypy_cache", "dist", "build", "target", ".next"})
 _MAX_INDEX_FILES = 20000
+_INDEX_BUDGET_S = 0.5   # walking a huge tree for a moved file stops here
+GIT_BUDGET_S = 2.0      # all merged:/tag: checks of one hook call
+EDIT_IN_BRIEF_MAX = 900  # characters of old_string + new_string worth giving Claude verbatim
 _EXCEPTION_RE = re.compile(r"\b(?:still (?:holds|applies)|everywhere else|except(?:ion)?\b|other than)", re.I)
 
 
@@ -133,6 +137,7 @@ class _Index:
     def by_base(self):
         if self._by_base is None:
             out, n = {}, 0
+            stop = time.monotonic() + _INDEX_BUDGET_S
             for dirpath, dirnames, filenames in os.walk(self.root):
                 dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_WALK_DIRS)
                 for fn in sorted(filenames):
@@ -141,7 +146,7 @@ class _Index:
                     rel = os.path.relpath(os.path.join(dirpath, fn), self.root).replace("\\", "/")
                     out.setdefault(fn, []).append(rel)
                     n += 1
-                if n >= _MAX_INDEX_FILES:
+                if n >= _MAX_INDEX_FILES or time.monotonic() > stop:
                     break
             self._by_base = out
         return self._by_base
@@ -201,9 +206,12 @@ def run_checks(store, session_id="", only_files=False):
     rep = store.replay()
     today, names, index = store._today(), store.names, _Index(store.root)
     changed = False
+    git_deadline = time.monotonic() + GIT_BUDGET_S
     for rec in rep.active():
         rid = rec["id"]
         ends_spec = rec.get("ends") or R.NO_END
+        if ends_spec.startswith(("merged:", "tag:")) and time.monotonic() > git_deadline:
+            continue  # checked again at the next SessionStart; a hook never waits on many slow git calls
         if ends_spec != R.NO_END and (not only_files or ends_spec.startswith(("gone:", "exists:"))):
             met, reason = eval_ends(store.root, ends_spec, today=today)
             if met:

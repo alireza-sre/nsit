@@ -26,6 +26,8 @@ _ENV_VALUES = (
 
 def run(t0=None):
     t0 = t0 if t0 is not None else time.perf_counter()
+    from . import store as _store
+    _store.LOCK_TIMEOUT = 1.5  # well inside the shortest hook timeout (5 s in hooks.json)
     raw = sys.stdin.buffer.read().decode("utf-8", "replace")
     probe_dir = os.environ.get("NSIT_PROBE_DIR")
     event, text, error = "unparsed", None, None

@@ -43,6 +43,11 @@ class NeedsConsent(R.RecordError):
     """The change would replace a guarded record, which needs the person's consent."""
 
 
+# Seconds to wait for the store lock. Hooks lower it (hook.run) so a stuck writer never reaches Claude Code's own
+# hook timeout: the hook gives up, logs it and fails open.
+LOCK_TIMEOUT = 5.0
+
+
 def _exception_slot(rec):
     """`legacy.money-integer-cents` for an exception in src/shop/legacy/** to `conventions.money-integer-cents`."""
     first = rec["scope"][0][len("paths:"):].split(",")[0]
@@ -184,7 +189,7 @@ class Store:
     # ---- locking ----
 
     @contextlib.contextmanager
-    def lock(self, timeout=5.0):
+    def lock(self, timeout=None):
         """Exclusive lock on state/lock, re-entrant within one thread. Creates state/ (store must be wanted)."""
         depth = getattr(self._local, "depth", 0)
         if depth:
@@ -194,6 +199,7 @@ class Store:
             finally:
                 self._local.depth -= 1
             return
+        timeout = LOCK_TIMEOUT if timeout is None else timeout
         os.makedirs(self.state_dir, exist_ok=True)
         fd = os.open(self.lock_path, os.O_RDWR | os.O_CREAT, 0o600)
         try:

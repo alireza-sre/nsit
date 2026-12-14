@@ -14,7 +14,11 @@ from . import __version__
 def main(argv, t0=None):
     cmd = argv[0] if argv else ""
     if cmd == "hook":
-        from .hook import run
+        try:
+            from .hook import run
+        except (SyntaxError, ImportError) as exc:  # fail open: never a traceback in Claude's way
+            sys.stderr.write("nsit: hook unavailable (%s); skipping\n" % type(exc).__name__)
+            return 0
         return run(t0)
     if cmd in ("version", "--version"):
         print("nsit " + __version__)
