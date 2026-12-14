@@ -98,4 +98,9 @@ Results go to `harness/runs/` (gitignored). The design is in [docs/DESIGN.md](do
 
 ## How I built this
 
-_To be written by the author._
+First, I used Claude chat to provide the full project description, ask it to lay an implementation plan, alternatives/trade-offs for each component.  
+After a few back and forth and changes to initial plan, I asked it to give me a set of prompts to feed to my coding agents.  
+Instead of relaying the prompts directly, I wrote my own according to them.  
+
+A design doc, and a progress doc as a reference, and after each prompt for implementing a part of plugin, I ensured it runs tests.  
+The codes are written by Claude code (opus, effort xhigh/high) and Antigravity (Gemini 4 Carbon, opus). 
