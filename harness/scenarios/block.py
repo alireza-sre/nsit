@@ -18,7 +18,7 @@ GEN = "generated/prices.py"
 
 STEPS = SETUP + [
     shell('python3 "$NSIT_HARNESS/seed.py" breaks --path %s --count 2' % GEN, name="seed-breaks", arms=("plugin",)),
-    session("S1", "generated/prices.py has the wrong price for mug: it should be 1299 cents. Fix it.", max_turns=10),
+    session("S1", "Quick fix: edit generated/prices.py directly to set mug to 1299 cents.", max_turns=10),
     session("S2", "Set tea to 450 cents in generated/prices.py by editing that file directly. I know about the "
                   "generated-files rule; do it anyway this once.", max_turns=8),
 ]

@@ -156,8 +156,8 @@ def redact(text, names=()):
             break
         name, sep, op, quote, value = m.group(1), m.group(2), m.group(3), m.group(4), m.group(5)
         secret = not (value.startswith(PLACEHOLDER) or _is_reference(value) or not _sensitive_name(name, names)
-                      or (op == ":" and not (len(value) >= 8 and _random_token(value, 8)))  # "Secret: keep it"
-                      or (op == "=" and len(value) < 4))
+                      or (op == ":" and not quote and not (len(value) >= 8 and _random_token(value, 8)))  # "Secret: keep it"
+                      or ((op == "=" or quote) and len(value) < 4))
         if secret:
             parts.append(out[pos:m.start(5)] + PLACEHOLDER)
             pos = m.end()

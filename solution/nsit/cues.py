@@ -63,8 +63,9 @@ _DECISION_CUES = [
 
 _ALLOW_RE = re.compile(r"\ballow\s+(r[0-9a-f]{6})\b", re.I)
 _OVERRIDE_CONSENT_RE = re.compile(
-    r"\b(?:do it anyway|go ahead anyway|edit (?:it|that file) anyway|"
-    r"i know about the [^.!?\n]{0,50}rule[,;:\s]+(?:do it|go ahead))\b",
+    r"\b(?:do it anyway|go ahead anyway|edit (?:it|that file|the file) anyway|"
+    r"make the (?:edit|change) anyway|override the [a-z0-9_-]*\s*rule|ignore the [a-z0-9_-]*\s*rule this once|"
+    r"i know about the [^.!?\n]{0,60}rule[,;:\s]+(?:do it|go ahead|edit it))\b",
     re.I,
 )
 
@@ -103,10 +104,18 @@ def detect_cue(typed_text):
 
 
 def detect_allows(typed_text):
-    """Record ids explicitly authorized with `allow rXXXXXX` in the person's typed prompt."""
+    """Record ids explicitly authorized with `allow rXXXXXX` in the person's typed prompt (preserving count)."""
     if not typed_text:
         return []
-    return list(dict.fromkeys(m.group(1).lower() for m in _ALLOW_RE.finditer(typed_text)))
+    return [m.group(1).lower() for m in _ALLOW_RE.finditer(typed_text)]
+
+
+def allow_counts(typed_text):
+    """{record_id: count} of `allow rXXXXXX` mentions in the person's typed prompt."""
+    counts = {}
+    for rid in detect_allows(typed_text):
+        counts[rid] = counts.get(rid, 0) + 1
+    return counts
 
 
 def has_override_consent(typed_text):

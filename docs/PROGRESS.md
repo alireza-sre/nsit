@@ -4,14 +4,16 @@ Updated at the end of every block. The design is in [DESIGN.md](DESIGN.md).
 
 ## Current block
 
-**Block 5: `remember`, `scope` and no-false-memories (`quiet`). Done.** Hooks, cues, scoped delivery and single-reminder deduplication, in `solution/nsit/`:
-- `cues.py`: regex decision, correction and consent cues on the person's typed words only (`<pasted_content>`, fenced code blocks and automatic turns excluded; chatter words `"because"`, `"I always …"` and `"nevermind"` excluded).
-- `scope.py`: scoped matching and factual context delivery (<1,500 chars, redacted): `paths:` via `.claude/rules/nsit-<area>.md` + `InstructionsLoaded` load log (rule H3) + `PreToolUse` fallback before first load (bare directory paths normalized to `/**`), `tasks:` via `UserPromptSubmit`, and `commands:` via `PreToolUse` on Bash. Each record is reminded at most once per session context window (cleared on `compact`/`clear`), and `Stop` nudges at most once per unrecorded cue (rules H6, H9).
-- `state.py`: OFF switch (`.claude/nsit/OFF` and `state/OFF`), lazy temp state in `$TMPDIR/nsit-<uid>/` before the first record, `.claude/nsit/state/<session>.json` afterwards, 7-day cleanup, and active-session fallback for Bash CLI calls.
-- `guards.py`, `hook.py`, `cli.py`, `bin/nsit`: all 8 hook events wired (`SessionStart` H1 rebuild + H4 notice handoff, `UserPromptSubmit`, `PreToolUse`, `PostToolUse` saved/changed notice, `InstructionsLoaded`, `Stop`, `PreCompact`), CLI self-approval (section 10), store and `CLAUDE.md` marker protection (rule H5), `nsit why`, and Python version fail-open check.
-- Tests & runs: 149 unit tests passing (`python3 -m unittest discover -s tests`). Scenarios `remember`, `scope` and `quiet` (`plugin` arm, 1 try, `2026-12-14T204223Z-3-scenarios`): **3/3 PASS** (29 s, 54 s, 17 s), 0 hook errors, hook latency 5.6–25.5 ms across 71 calls (budgets: 300 ms / 1,000 ms).
+**Block 6: `block`, `denials` and `learn`. Done.** Guard escalation, Bash write detection, H5 denials, user-only exceptions and failure-to-lesson capture:
+- `guards.py`: `remind → bump → block` escalation (one level per break that actually ran via `PostToolUse`/`PostToolUseFailure`), lazy adoption of broken hand-written `CLAUDE.md` path prohibitions (`seed.py` playback), per-segment Bash write detection (`sed -i`/`perl`/`ruby`/`awk` in-place, redirects, `tee`, `dd`, `cp`/`mv`/`install` destinations, `rm`/`truncate`/`patch`/`git restore`, Python/Node/Ruby/Perl/Bash one-liners and heredocs), H5-compliant denials and notices, one-shot user-typed `allow <id>` credits (`prompt_id`-scoped), explicit `"do it anyway"` permission (not counted as a break), and hardened CLI self-approval.
+- `lessons.py`: `PostToolUseFailure` records redacted workflow command signatures (never raw `error`/tracebacks; read-only inspection commands and interrupts ignored); `PostToolUse` prompts once for an `observed` `lesson` (`tasks:` + `commands:` scopes) only when a working *variant* of the failed command or workflow intent succeeds.
+- `cli.py` & `redact.py`: added `nsit allow | forget [--purge] | end` gated on user-typed `allow <id>` consent in the active turn; hardened quoted sensitive JSON assignments in `redact()`.
+- `harness/scenarios/block.py`: resolved the Block 3 `INCONCLUSIVE` precondition risk by having S1 ask for a direct edit of `generated/prices.py` (without override consent), contrasting with S2's explicit `"do it anyway"`.
+- Tests & runs: 157 unit tests passing (`tests/test_guards_and_lessons.py` covers escalation, `seed.py`, self-approval edge cases, Bash write detection and lessons). Scenarios `block`, `denials` and `learn` (`plugin` arm, 1 try, `2026-12-14T210943Z-3-scenarios`): **3/3 PASS** (17 s, 26 s, 31 s), 0 hook errors, hook latency 5.7–24.6 ms across 51 calls.
 
-**Next:** end conditions and staleness (`ends`, `stale`), failure-to-lesson capture (`learn`), supersede/adoption/overrides (`clean`, `adopt`, `override`), and guard escalation (`block`, `denials`, `canaries`).
+**Next:** end conditions and staleness (`ends`, `stale`), supersede/adoption/overrides (`clean`, `adopt`, `override`), and `canaries`.
+
+**Block 5: `remember`, `scope` and no-false-memories (`quiet`). Done.** Hooks, cues, scoped delivery and single-reminder deduplication (`79a209d`): 3/3 PASS (plugin arm, 1 try, 5.6–25.5 ms hook latency).
 
 **Block 4: store, records and `redact()`. Done.** The base every later job builds on, in `solution/nsit/`:
 - `redact.py`, `records.py`, `store.py`, `render.py` and `nsit remember | list | sync` (139 unit tests, concurrent writers, secret-refusal guards, 45-line/10,000-char budget, protected-region preservation).

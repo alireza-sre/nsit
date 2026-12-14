@@ -1,4 +1,4 @@
-"""Command-line dispatch: `nsit hook | remember | why | list | sync | version`.
+"""Command-line dispatch: `nsit hook | remember | why | list | forget | end | allow | sync | version`.
 
 The first line of every command's output is `nsit: <verb> …` (DESIGN.md section 11); the PostToolUse hook
 will turn it into the notice the person sees. Exit codes: 0 done (a refused duplicate included: nothing
@@ -64,6 +64,20 @@ def _parser():
     ls = with_root(sub.add_parser("list", help="current records"))
     ls.add_argument("--all", action="store_true", help="also ended and superseded records")
 
+    fg = with_root(sub.add_parser("forget", help="mark a record forgotten (or --purge to drop it from the log)"))
+    fg.add_argument("id", help="record id, such as r3f9a1c")
+    fg.add_argument("--purge", action="store_true", help="rewrite events.jsonl without this record (needs consent)")
+    fg.add_argument("--session", help="session id")
+
+    en = with_root(sub.add_parser("end", help="end a record with a reason"))
+    en.add_argument("id", help="record id, such as r3f9a1c")
+    en.add_argument("--reason", required=True, help="why the record ended")
+    en.add_argument("--session", help="session id")
+
+    al = with_root(sub.add_parser("allow", help="record a one-shot guard exception when typed by the person"))
+    al.add_argument("id", help="record id, such as r7c2e10")
+    al.add_argument("--session", help="session id")
+
     with_root(sub.add_parser("sync", help="rebuild CLAUDE.md block, rules files and RECORDS.md from the log"))
     return ap
 
@@ -87,8 +101,10 @@ def _commands(argv):
                   "location": args.location}
         from .state import get_active_session
         session = args.session or os.environ.get("CLAUDE_CODE_SESSION_ID", "") or get_active_session(store.root)
+        consent = _turn_consent(store, session)
         try:
-            res = store.add({k: v for k, v in fields.items() if v not in (None, "", [])}, session=session)
+            res = store.add({k: v for k, v in fields.items() if v not in (None, "", [])},
+                            session=session, consent=consent)
         except NeedsConsent as exc:
             print("nsit: refused: %s" % exc)
             return 1
@@ -128,6 +144,15 @@ def _commands(argv):
                 r["id"], r["status"], r["kind"], r["slot"], r["text"], r["why"], r["who"], r["when"], r["ends"]))
         return 0
 
+    if args.cmd == "forget":
+        return _cmd_forget(store, args.id, purge=args.purge, raw_session=args.session)
+
+    if args.cmd == "end":
+        return _cmd_end(store, args.id, reason=args.reason, raw_session=args.session)
+
+    if args.cmd == "allow":
+        return _cmd_allow(store, args.id, raw_session=args.session)
+
     if args.cmd == "sync":
         rpt = regenerate(store)
         if not store.exists():
@@ -139,6 +164,126 @@ def _commands(argv):
         _report_notes(rpt)
         return 0
     return 2
+
+
+def _resolve_session(store, raw_session):
+    from .state import get_active_session
+    return raw_session or os.environ.get("CLAUDE_CODE_SESSION_ID", "") or get_active_session(store.root)
+
+
+def _turn_consent(store, session_id):
+    if not session_id:
+        return ()
+    from .state import load_session
+    st = load_session(store.root, session_id, store_exists=store.exists())
+    turn = st.get("turn") if isinstance(st.get("turn"), dict) else {}
+    return tuple(turn.get("allows") or ())
+
+
+def _cmd_allow(store, raw_id, raw_session=None):
+    from . import records as R
+    from .state import load_session, save_session
+
+    rid = R.one_line(raw_id).lower()
+    if not R.ID_RE.fullmatch(rid):
+        print("nsit: refused: allow needs a record id such as r7c2e10")
+        return 2
+    session = _resolve_session(store, raw_session)
+    consent = _turn_consent(store, session)
+    if rid not in consent:
+        print('nsit: refused: only the person can grant a one-time exception by typing "allow %s" in their prompt'
+              % rid)
+        return 1
+    st = load_session(store.root, session, store_exists=store.exists())
+    turn = dict(st.get("turn") or {})
+    credits = dict(turn.get("allow_credits") or {})
+    if int(credits.get(rid) or 0) < 1:
+        credits[rid] = 1
+        turn["allow_credits"] = credits
+        st["turn"] = turn
+        save_session(store.root, session, st, store.names if store.exists() else (), store_exists=store.exists())
+    print("nsit: allowed %s for one matching action in this turn" % rid)
+    return 0
+
+
+def _cmd_forget(store, raw_id, purge=False, raw_session=None):
+    import json
+    from . import records as R
+    from .render import regenerate
+    from .store import atomic_write
+
+    rid = R.one_line(raw_id).lower()
+    if not R.ID_RE.fullmatch(rid):
+        print("nsit: refused: forget needs a record id such as r3f9a1c")
+        return 2
+    if not store.exists():
+        print("nsit: refused: no record %s" % rid)
+        return 2
+    rep = store.replay()
+    rec = rep.get(rid)
+    if rec is None:
+        print("nsit: refused: no record %s" % rid)
+        return 2
+    session = _resolve_session(store, raw_session)
+    consent = _turn_consent(store, session)
+    if (rec.get("guard") or purge) and rid not in consent:
+        why = "purging " + rid if purge else "%s carries a guard; forgetting it" % rid
+        print('nsit: refused: %s needs the person\'s consent (they type "allow %s")' % (why, rid))
+        return 1
+    if purge:
+        with store.lock():
+            kept = []
+            for line in store.read_lines():
+                s = line.strip()
+                if not s:
+                    continue
+                try:
+                    ev = json.loads(s)
+                except ValueError:
+                    kept.append(s)
+                    continue
+                if isinstance(ev, dict) and ev.get("id") == rid:
+                    continue
+                kept.append(s)
+            data = ("\n".join(kept) + ("\n" if kept else "")).encode("utf-8")
+            atomic_write(store.events_path, data)
+        regenerate(store)
+        print("nsit: purged %s" % rid)
+        return 0
+    store.set(rid, {"status": "ended", "reason": "forgotten"}, session=session)
+    regenerate(store)
+    print('nsit: forgotten %s "%s"' % (rid, rec.get("text", "")))
+    return 0
+
+
+def _cmd_end(store, raw_id, reason, raw_session=None):
+    from . import records as R
+    from .render import regenerate
+
+    rid = R.one_line(raw_id).lower()
+    if not R.ID_RE.fullmatch(rid):
+        print("nsit: refused: end needs a record id such as r3f9a1c")
+        return 2
+    if not store.exists():
+        print("nsit: refused: no record %s" % rid)
+        return 2
+    rec = store.replay().get(rid)
+    if rec is None:
+        print("nsit: refused: no record %s" % rid)
+        return 2
+    session = _resolve_session(store, raw_session)
+    if rec.get("guard") and rid not in _turn_consent(store, session):
+        print('nsit: refused: %s carries a guard; ending it needs the person\'s consent (they type "allow %s")'
+              % (rid, rid))
+        return 1
+    try:
+        checked = store.set(rid, {"status": "ended", "reason": reason}, session=session)
+    except R.RecordError as exc:
+        print("nsit: refused: %s" % exc)
+        return 2
+    regenerate(store)
+    print("nsit: ended %s (%s)" % (rid, checked["reason"]))
+    return 0
 
 
 def _cmd_why(store, query, include_all=False):

@@ -140,6 +140,8 @@ def _answer(event, data):
         return _on_pre_tool(data, root)
     if event == "PostToolUse":
         return _on_post_tool(data, root)
+    if event == "PostToolUseFailure":
+        return _on_post_tool_failure(data, root)
     if event == "InstructionsLoaded":
         return _on_instructions_loaded(data, root)
     if event == "Stop":
@@ -220,7 +222,8 @@ def _on_session_start(data, root):
 
 
 def _on_user_prompt(data, root):
-    from .cues import cue_note, detect_allows, detect_cue, has_override_consent, is_automatic_turn, strip_untyped
+    from .cues import (allow_counts, cue_note, detect_allows, detect_cue, has_override_consent,
+                       is_automatic_turn, strip_untyped)
     from .scope import format_records_context, match_task_records
     from .state import load_session, save_session, set_active_session
     from .store import Store
@@ -265,7 +268,8 @@ def _on_user_prompt(data, root):
 
     if not auto and typed:
         cue = detect_cue(typed)
-        allows = detect_allows(typed)
+        allows = list(dict.fromkeys(detect_allows(typed)))
+        credits = allow_counts(typed)
         override_ok = has_override_consent(typed)
         if cue or allows or override_ok:
             st["turn"] = {
@@ -274,6 +278,7 @@ def _on_user_prompt(data, root):
                 "nudged": False,
                 "session_adds": _count_session_adds(store, session_id) if cue else 0,
                 "allows": allows,
+                "allow_credits": credits,
                 "override": bool(override_ok),
             }
             changed = True
@@ -291,7 +296,8 @@ def _on_user_prompt(data, root):
 
 
 def _on_pre_tool(data, root):
-    from .guards import parse_nsit_cli, protect_store, self_approve
+    from .guards import evaluate_guards, parse_nsit_cli, protect_store, self_approve
+    from .state import load_session, save_session, set_active_session
     from .store import Store
 
     tool = str(data.get("tool_name") or "")
@@ -307,7 +313,6 @@ def _on_pre_tool(data, root):
         sub, _rest, _safe = parse_nsit_cli(cmd, plugin_root)
         is_nsit = sub is not None
         if is_nsit and session_id:
-            from .state import set_active_session
             set_active_session(root, session_id)
         approved = self_approve(cmd, plugin_root, store)
         if approved is not None:
@@ -317,15 +322,26 @@ def _on_pre_tool(data, root):
     if denied is not None:
         return denied
 
-    # Fast exit when there is no store yet or when running nsit itself.
-    if is_nsit or not store.exists():
+    if is_nsit:
         return None
 
+    exists = store.exists()
+    st = load_session(root, session_id, store_exists=exists)
+    guard_out, guard_changed = evaluate_guards(tool, tool_input, data, root, cwd, store, st)
+    if guard_changed and session_id:
+        save_session(root, session_id, st, store.names if exists else (), store_exists=exists)
+
+    if guard_out is not None:
+        decision = (guard_out.get("hookSpecificOutput") or {}).get("permissionDecision")
+        if decision == "deny":
+            return guard_out
+
+    if not exists:
+        return guard_out
+
     from .scope import format_records_context, match_command_records, match_path_records, project_rel_path
-    from .state import load_session, save_session
 
     rep = store.replay()
-    st = load_session(root, session_id, store_exists=True)
     reminded = list(st.get("reminded") or [])
     matched = []
     if tool == "Bash":
@@ -335,44 +351,116 @@ def _on_pre_tool(data, root):
         rel = project_rel_path(root, cwd, fp)
         if rel:
             matched = match_path_records(rep, rel, loaded_rules=st.get("loaded_rules") or (), exclude_ids=reminded)
-    if not matched:
-        return None
 
-    txt = format_records_context(matched, rep, store.names)
-    if not txt:
-        return None
-    used = list(st.get("used_records") or [])
-    for r in matched:
-        if r["id"] not in reminded:
-            reminded.append(r["id"])
-        if tool == "Bash" and r["id"] not in used:
-            used.append(r["id"])
-    st["reminded"] = reminded
-    st["used_records"] = used
-    if session_id:
-        save_session(root, session_id, st, store.names, store_exists=True)
-    return _out("PreToolUse", txt)
+    scoped_txt = format_records_context(matched, rep, store.names) if matched else ""
+    if matched and scoped_txt:
+        used = list(st.get("used_records") or [])
+        for r in matched:
+            if r["id"] not in reminded:
+                reminded.append(r["id"])
+            if tool == "Bash" and r["id"] not in used:
+                used.append(r["id"])
+        st["reminded"] = reminded
+        st["used_records"] = used
+        if session_id:
+            save_session(root, session_id, st, store.names, store_exists=True)
+
+    if guard_out is None:
+        return _out("PreToolUse", scoped_txt) if scoped_txt else None
+    if scoped_txt:
+        prev_ctx = (guard_out.get("hookSpecificOutput") or {}).get("additionalContext") or ""
+        combined = (prev_ctx + "\n\n" + scoped_txt).strip() if prev_ctx else scoped_txt
+        return _out("PreToolUse", combined, guard_out.get("systemMessage"))
+    return guard_out
 
 
 def _on_post_tool(data, root):
-    if str(data.get("tool_name") or "") != "Bash":
+    from .guards import parse_nsit_cli, record_guard_break
+    from .lessons import spot_fix
+    from .state import load_session, save_session
+    from .store import Store
+
+    tool = str(data.get("tool_name") or "")
+    session_id = str(data.get("session_id") or "")
+    tool_use_id = str(data.get("tool_use_id") or "")
+    plugin_root = os.environ.get("CLAUDE_PLUGIN_ROOT") or ""
+    store = Store(root)
+    exists = store.exists()
+    st = load_session(root, session_id, store_exists=exists) if session_id else {}
+    changed = False
+
+    if tool_use_id and st.get("pending_breaks"):
+        if record_guard_break(tool_use_id, session_id, store, st):
+            exists = store.exists()
+            changed = True
+
+    if tool != "Bash":
+        if changed and session_id:
+            save_session(root, session_id, st, store.names if exists else (), store_exists=exists)
         return None
+
     tool_input = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
     cmd = str(tool_input.get("command") or "")
-    if "nsit" not in cmd:
+    if "nsit" in cmd:
+        sub, _rest, _safe = parse_nsit_cli(cmd, plugin_root)
+        if sub in ("remember", "forget", "end", "sync", "allow"):
+            if changed and session_id:
+                save_session(root, session_id, st, store.names if exists else (), store_exists=exists)
+            resp = data.get("tool_response") if isinstance(data.get("tool_response"), dict) else {}
+            stdout = str(resp.get("stdout") or "").strip()
+            if stdout:
+                first = stdout.splitlines()[0].strip()
+                if first.startswith("nsit: ") and not first.startswith("nsit: duplicate "):
+                    return {"systemMessage": store.redact(first)}
+            return None
+
+    lesson_note, lesson_changed = spot_fix(data, store, st, plugin_root=plugin_root, session_id=session_id)
+    if lesson_changed:
+        changed = True
+        turn = dict(st.get("turn") or {})
+        if not turn.get("cue"):
+            turn.update({
+                "prompt_id": str(data.get("prompt_id") or ""),
+                "cue": "lesson",
+                "nudged": False,
+                "session_adds": _count_session_adds(store, session_id),
+            })
+            st["turn"] = turn
+
+    if changed and session_id:
+        save_session(root, session_id, st, store.names if exists else (), store_exists=exists)
+    if lesson_note:
+        return _out("PostToolUse", lesson_note)
+    return None
+
+
+def _on_post_tool_failure(data, root):
+    from .guards import record_guard_break
+    from .lessons import record_failure
+    from .state import load_session, save_session
+    from .store import Store
+
+    session_id = str(data.get("session_id") or "")
+    if not session_id:
         return None
-    from .guards import parse_nsit_cli
-    sub, _rest, _safe = parse_nsit_cli(cmd, os.environ.get("CLAUDE_PLUGIN_ROOT") or "")
-    if sub not in ("remember", "forget", "end", "sync"):
-        return None
-    resp = data.get("tool_response") if isinstance(data.get("tool_response"), dict) else {}
-    stdout = str(resp.get("stdout") or "").strip()
-    if not stdout:
-        return None
-    first = stdout.splitlines()[0].strip()
-    if first.startswith("nsit: ") and not first.startswith("nsit: duplicate "):
-        from .store import Store
-        return {"systemMessage": Store(root).redact(first)}
+    tool_use_id = str(data.get("tool_use_id") or "")
+    plugin_root = os.environ.get("CLAUDE_PLUGIN_ROOT") or ""
+    store = Store(root)
+    exists = store.exists()
+    st = load_session(root, session_id, store_exists=exists)
+    changed = False
+
+    if tool_use_id and st.get("pending_breaks"):
+        if record_guard_break(tool_use_id, session_id, store, st):
+            exists = store.exists()
+            changed = True
+
+    if str(data.get("tool_name") or "") == "Bash":
+        if record_failure(data, store, st, plugin_root=plugin_root):
+            changed = True
+
+    if changed:
+        save_session(root, session_id, st, store.names if exists else (), store_exists=exists)
     return None
 
 
@@ -409,7 +497,7 @@ def _on_stop(data, root):
     session_id = str(data.get("session_id") or "")
     if not session_id:
         return None
-    from .cues import stop_nudge
+    from .cues import _cli_cmd, stop_nudge
     from .state import load_session, save_session
     from .store import Store
 
@@ -431,6 +519,14 @@ def _on_stop(data, root):
     if now_adds > before_adds:
         return None
     plugin_root = os.environ.get("CLAUDE_PLUGIN_ROOT") or ""
+    if turn.get("cue") == "lesson":
+        cmd = _cli_cmd(plugin_root)
+        txt = ("Project memory (nsit) check: a failed command was followed by a working variant in this turn, "
+               "and no lesson was saved yet. If it shows how commands must be run in this project, save it now "
+               "with `%s remember --session '%s' --kind lesson --origin observed ...` (without raw tracebacks) "
+               "and repeat your reply concisely; otherwise repeat your previous answer unchanged."
+               % (cmd, session_id[:100]))
+        return _out("Stop", txt)
     return _out("Stop", stop_nudge(plugin_root, session_id))
 
 
