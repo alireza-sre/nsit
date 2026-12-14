@@ -4,21 +4,24 @@ Updated at the end of every block. The design is in [DESIGN.md](DESIGN.md).
 
 ## Current block
 
-**Block 2: test runner. Done.** `harness/run.py` with `claudelib.py` (DESIGN.md section 15). The smoke scenario passed in both arms; the evidence is in `harness/evidence/smoke.json`. The harness refuses to start `claude` inside this repo, as proven by `tests/test_harness_guard.py`, and it deletes only its own transcript folders.
+**Block 4: store, records and `redact()`. Done.** The base every later job builds on, in `solution/nsit/`:
+- `redact.py`: one `redact()` for every string nsit keeps. It covers `./check`'s patterns (matched exactly), plus Stripe, Google, GitLab, JWT, `password=`-style assignments, random strings near key/token/secret/password, any long random string, and values after `.env*` names (read in memory, never kept). It is idempotent.
+- `records.py`: checks every field. Every record has why, who, when, scope and ends (`replaced` when there's no end condition). Replay survives union merges: a set before its add, broken lines, two current records in one slot.
+- `store.py`: `events.jsonl`, created lazily, with `flock` on `state/lock`. A new record in a used slot replaces the old one, and the add and the supersede go out in one `write()`. Duplicates are refused (the same instruction in the slot, or the same text in another slot). Replacing a guarded record needs consent. A line that still looks secret isn't written.
+- `render.py`: the CLAUDE.md block, `.claude/rules/nsit-<area>.md` and RECORDS.md.
+  - Only the bytes between the markers change. Markers in code or in a closed `DO NOT EDIT` region are ignored. Duplicated, orphaned and conflicted blocks are repaired.
+  - Each file holds at most 45 lines and 10,000 characters. Overflow is left out with a note, and reported.
+  - Regenerating twice writes nothing.
+- CLI: `nsit remember | list | sync`.
+- Tests: 139 unit tests, all passing (`python3 -m unittest discover -s tests`; pytest isn't installed here). They include 8 processes and 6 threads writing at once, a test that fails with locking switched off, and secrets pushed through every CLI argument. No scenario was run.
 
-**Block 3: acceptance scenarios. Done.** There are 12 scenarios in `harness/scenarios/`, sharing the `_shopfront.py` sample project and `seed.py`. The global checks cover hook errors and latency; the bare arm runs 1 try. Run 1 was void (no Bash grant). Final results from runs 2 and 3, 1 try per arm:
-- **Fail in both arms** (features not built): adopt, canaries, clean, ends, learn, override, quiet, remember, scope, stale.
-- **block:** inconclusive in both arms. Claude followed the rule and never tried a direct edit, and the seed left no guard.
-- **denials:** inconclusive in the plugin arm (the `nsit remember` setup step needs the CLI); fails in the bare arm.
-- **Runner reasons:** none, after the fixes (Bash grant; `canaries` and `remember` checks).
-- **At risk:**
-  - In `remember`, `clean` and `scope`, the bare arm can pass behaviour checks by writing CLAUDE.md itself, as it did in `remember`; it still fails on what nsit stored.
-  - `block` may stay inconclusive while Claude obeys the rule.
-- **Design gap:** guards must also catch Bash writes (`sed -i`, `>`, `tee`) to a guarded path (DESIGN.md section 9).
+**Next:** the hooks: SessionStart rebuild and brief, cues, ends and anchors, guards. Then the scenarios.
 
-**Next:** the store, records and `redact()`, built until these scenarios pass.
-
-**Block 1: hook probe. Done** (commit `2ef9752`). The probe plugin records raw hook I/O when `NSIT_PROBE_DIR` is set. `harness/probe.py` drove 5 `claude -p` sessions; 16 payloads are in `tests/payloads/`, and DESIGN.md section 8b has the results.
+**Blocks 1–3. Done.**
+- **Hook probe:** 16 payloads in `tests/payloads/`; findings in DESIGN.md section 8b.
+- **Runner:** `harness/run.py`, which never starts `claude` inside this repo.
+- **Scenarios:** 12 in `harness/scenarios/`; every one fails or is inconclusive without the features.
+- **At risk:** the bare arm can pass behaviour checks in `remember`, `clean` and `scope` by writing CLAUDE.md itself, and `block` may stay inconclusive while Claude obeys the rule.
 
 ## Assumptions that turned out wrong
 
@@ -38,14 +41,19 @@ What was confirmed, and what was new and useful (`prompt_id` per turn; the Edit 
 
 ## Decisions
 
-All are in the DESIGN.md "Decisions" table. Storage: append-only events.jsonl, replayed. Delivery: split by scope. Capture: regex cues, then Claude calls the CLI, with one Stop nudge. Enforcement: remind, then bump, then block, with `allow <id>` typed by the person. No model calls. Tests: pytest plus the multi-session harness. Python: 3.15. Older versions are nice to have, not a goal.
+All are in the DESIGN.md "Decisions" table. Storage: append-only events.jsonl, replayed. Delivery: split by scope. Capture: regex cues, then Claude calls the CLI, with one Stop nudge. Enforcement: remind, then bump, then block, with `allow <id>` typed by the person. No model calls. Tests: unit tests (unittest, pytest-compatible) plus the multi-session harness. Python: 3.15. Older versions are nice to have, not a goal.
 
 ## Differences from the design brief
 
-Corrections from the docs are in DESIGN.md section 17; corrections from measurement are in the list above. Filled in where the brief was silent: self-approval pinned to the plugin root; state in the temp dir before the first record; hand-written CLAUDE.md lines changed only through Claude's Edit tool; `merge=union` and `flock` on the store.
+Corrections from the docs are in DESIGN.md section 17; corrections from measurement are in the list above. Filled in where the brief was silent: self-approval pinned to the plugin root; state in the temp dir before the first record; hand-written CLAUDE.md lines changed only through Claude's Edit tool; `merge=union` and `flock` on the store. Block 4 made concrete:
+- an explicit `ends: replaced`;
+- what counts as a duplicate;
+- a hard 45-line, 10,000-character budget with overflow reported, rather than a block that keeps growing;
+- `redact()` also cuts long random strings and anything `./check` would flag, even inside a word;
+- an add and its supersede share one `write()`.
 
 ## Open questions
 
 - Is SessionStart's `systemMessage` shown in the interactive UI? (Check by hand with `./try-plugin`.)
 - Does the built-in `cc-plugin-agents-md` change the AGENTS.md trap (DESIGN.md section 7)? To check with a runner scenario.
-- The owner has set the marketplace owner, author and license in their own uncommitted change, which my commits leave out.
+- README.md is still the challenge brief (`./check` fails on it).

@@ -2,7 +2,7 @@
 
 nsit ("never say it twice") is a Claude Code plugin that gives Claude a project memory. It keeps what was agreed and why, ends a rule when its condition is met, brings each rule up only where it belongs, turns failures into lessons, keeps the instruction files short, and blocks a rule that keeps getting broken.
 
-Status: design only, no code yet. Checked against the Claude Code docs on 2026-12-14 (Claude Code 2.1.346): [hooks reference](https://code.claude.com/docs/en/hooks), [plugins reference](https://code.claude.com/docs/en/plugins-reference), [plugin components](https://code.claude.com/docs/en/plugins/components), [skills](https://code.claude.com/docs/en/skills), [headless mode](https://code.claude.com/docs/en/headless), [memory](https://code.claude.com/docs/en/memory), [permission modes](https://code.claude.com/docs/en/permission-modes), [plugin evals](https://code.claude.com/docs/en/plugin-evals). **Docs:** marks a place where the docs correct or sharpen the original brief. Section 17 lists them all. Open questions are in [PROGRESS.md](PROGRESS.md).
+Status: the store, records, `redact()` and generated files are built (block 4); the hooks are not. Checked against the Claude Code docs on 2026-12-14 (Claude Code 2.1.346): [hooks reference](https://code.claude.com/docs/en/hooks), [plugins reference](https://code.claude.com/docs/en/plugins-reference), [plugin components](https://code.claude.com/docs/en/plugins/components), [skills](https://code.claude.com/docs/en/skills), [headless mode](https://code.claude.com/docs/en/headless), [memory](https://code.claude.com/docs/en/memory), [permission modes](https://code.claude.com/docs/en/permission-modes), [plugin evals](https://code.claude.com/docs/en/plugin-evals). **Docs:** marks a place where the docs correct or sharpen the original brief. Section 17 lists them all. Open questions are in [PROGRESS.md](PROGRESS.md).
 
 ## 1. The six jobs
 
@@ -127,7 +127,7 @@ CLAUDE.md                        managed block between <!-- nsit:begin --> and <
 | `origin` | `user` (said by the person) \| `agent` (Claude proposed, person agreed) \| `observed` (from a failure) \| `adopted` (from a hand-written CLAUDE.md line) |
 | `quote` | optional, at most 200 characters of the person's words, chosen by Claude, redacted. Never the whole prompt |
 | `scope` | list of: `global` \| `paths:<glob>,…` \| `tasks:<keyword>,…` \| `commands:<pattern>,…` |
-| `ends` | optional: `merged:<branch>` \| `tag:<glob>` \| `date:YYYY-MM-DD` \| `gone:<path>` \| `exists:<path>` |
+| `ends` | `merged:<branch>` \| `tag:<glob>` \| `date:YYYY-MM-DD` \| `gone:<path>` \| `exists:<path>` \| `replaced` (the default: no end condition, so it lasts until a newer record takes its slot or it is forgotten) |
 | `anchors` | optional list: `path` or `path#text`. The code the record is about |
 | `guard` | optional: `tool` (Bash, Edit, Write, NotebookEdit), `path` glob or `cmd` pattern, `level` (remind, bump, block), `breaks` |
 | `status` | `active` \| `ended` \| `stale` \| `superseded`, with `reason` |
@@ -157,7 +157,7 @@ When nsit checks: at every SessionStart; in PostToolUse after `git merge|pull|re
 - **Docs:** block-level HTML comments are stripped before CLAUDE.md reaches Claude, so the markers cost no context. Project-root CLAUDE.md is re-read after compaction, so the block survives `/compact`.
 - nsit rewrites only the bytes between its own markers. With no markers it appends the block at the end of the file. With duplicated markers or merge-conflict lines inside the block it rebuilds the block and says so ("repaired"). It never changes any other line, so nothing inside an HTML-comment-marked region such as `<!-- DO NOT EDIT -->` is touched.
 - A hand-written line that a record replaces (an `adopted` record that is superseded or ended) is not edited by the CLI. nsit asks Claude to make the change with its Edit tool, so the person sees the diff and accepts it.
-- Order: guarded records first, then by recency. The block may run past 30 lines. Past 45 lines (150%), the SessionStart brief asks Claude to merge similar records without losing meaning; if it can't, Claude asks the person whether to raise the limit, giving a short pro and con.
+- Order: guarded records first, then by recency. **Budget (block 4):** the block, and each rules file, holds at most 45 lines (150% of 30) and 10,000 characters. Records that don't fit are left out, the oldest unguarded first, and a last line points to RECORDS.md. `regenerate` reports them, and reports a block past 30 lines. The SessionStart brief then asks Claude to merge similar records without losing meaning; if it can't, Claude asks the person whether to raise the limit, giving a short pro and con.
 
 **Rules files.** `.claude/rules/nsit-<area>.md`, one per area and set of globs, with `paths:` frontmatter, a heading, and one line per record in the same format.
 - **Docs:** a path-scoped rule loads when Claude uses Read, Write or Edit on a matching file, or `cat`/`head` on one file. Grep, Glob and other Bash commands don't load it. Patterns are relative to the project root. After compaction the rule is gone until the next matching access. Rules load only when `project` is among `--setting-sources`; try-plugin passes `project,local`.
@@ -351,7 +351,7 @@ Skills also list `allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/bin/nsit" *
 - `redact()` runs on every string before it is written anywhere: events, generated files, state, logs. It runs again when rendering, so a pattern added later also cleans old text in the outputs.
 - Patterns: everything `./check` looks for (`sk-`/`sk-ant-`, GitHub, npm, AWS, Slack, private keys, URL credentials, Bearer), plus JWTs, `key|token|secret|password = value` assignments, and long high-entropy strings next to those words.
 - Never saved: prompts, tool output, transcripts. nsit never opens `transcript_path`. Session state holds flags, ids, times and redacted command signatures.
-- From `.env*` files the plugin reads variable names only, in memory, never values, and never saves the list. `redact()` hides whatever follows one of those names (`NAME=…`, `NAME: …`). A bare value with no name next to it still gets through. `exists:` and `gone:` only check that a path exists.
+- From `.env*` files the plugin reads variable names only, in memory, never values, and never saves the list. `redact()` hides whatever follows one of those names (`NAME=…`, `NAME: …`). A bare value with no name next to it still gets through, unless it looks random: 32 or more characters with letters and at least 10% digits (block 4). The `sk-` pattern matches exactly as `./check` does, even inside a word. `exists:` and `gone:` only check that a path exists.
 - Tests push secrets in through every door (prompt, command line, error output, CLI arguments, quote) and assert that none reach any file under `.claude/`, CLAUDE.md, the temp state or the logs.
 
 ## 15. Tests
