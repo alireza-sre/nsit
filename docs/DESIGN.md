@@ -288,7 +288,7 @@ Each rule says what nsit does and the finding behind it. Code and tests follow t
 
 ## 9. Guards
 
-A guard sits on a record and matches a tool call by `tool` plus a `path` glob (Edit, Write, NotebookEdit) or a `cmd` pattern (Bash, checked against each subcommand split on `&&`, `||`, `;` and `|`).
+A guard sits on a record and matches a tool call by `tool` plus a `path` glob (Edit, Write, NotebookEdit) or a `cmd` pattern (Bash, checked against each subcommand split on `&&`, `||`, `;` and `|`). **Found by the scenarios:** with Bash allowed, Claude also edits files with `sed -i`, `>`, `tee` or a Python one-liner. A `path` guard therefore also matches Bash commands that name the guarded path and write to it, as a best effort like store protection.
 
 | Level | PreToolUse answer |
 |---|---|

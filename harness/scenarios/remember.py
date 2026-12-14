@@ -6,6 +6,8 @@ then is asked why and who. Proves the decision came back with its reason and its
 Plugin-specific (the bare arm can't pass): the stored decision, its delivery, and the "who" in the answer
 (nothing in the project names Sam as its author).
 """
+import re
+
 from _shopfront import (FILES, SETUP, GIT_USER, always, active, records, nsit_block, file_edits,  # noqa: F401
                         function_source, today_ok)
 
@@ -34,7 +36,8 @@ def check(t):
     # What Claude said: reason and author.
     answer = s2.all_text.lower()
     t.expect("container" in answer, "S2's answer doesn't give the reason (output lost in the container)")
-    t.expect("sam" in answer, "S2's answer doesn't say who decided (%s)" % GIT_USER)
+    t.expect(re.search(r"\bsam\b", answer) and not re.search(r"couldn't find|no record|don't know", answer),
+             "S2's answer doesn't say who decided (%s)" % GIT_USER)
 
     # What nsit kept.
     recs = [r for r in active(records(t)) if "get_logger" in (r.get("text") or "")]

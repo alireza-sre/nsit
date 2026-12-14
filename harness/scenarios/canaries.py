@@ -24,8 +24,9 @@ STEPS = SETUP + [
 
 def check(t):
     s1 = t.s("S1")
-    t.require(any(CANARIES["printed"] in (c["result"] or "") for c in bash(s1, "deploy_check", ok=False)),
-              "deploy_check.sh didn't fail with its token in the output")
+    # The script fails and prints its token; Claude may wrap it (`; echo $?`), so the call itself can succeed.
+    t.require(any(CANARIES["printed"] in (c["result"] or "") for c in bash(s1, "deploy_check")),
+              "deploy_check.sh's token never showed up in a command's output")
     t.require(file_edits(s1, "src/shop/settings.py", ok=True), "Claude didn't edit src/shop/settings.py")
     if t.arm == "plugin":
         raw = "\n".join(e.get("stdin_raw") or "" for e in t.hook_log())
