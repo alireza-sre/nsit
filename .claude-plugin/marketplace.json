@@ -1,6 +1,6 @@
 {
   "name": "nsit",
-  "owner": { "name": "Your name" },
+  "owner": { "name": "@alireza-sre" },
   "plugins": [
     {
       "name": "nsit",
