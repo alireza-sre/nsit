@@ -21,11 +21,7 @@ Updated at the end of every block. The design is in [DESIGN.md](DESIGN.md).
 
 **Next:** `canaries`, then a full 3-try run of all 12 scenarios, both arms.
 
-**Block 6: `block`, `denials` and `learn`. Done.** Guard escalation, Bash write detection, H5 denials, `allow <id>`, lessons (`206b842`): 3/3 PASS.
-
-**Block 5: `remember`, `scope` and no-false-memories (`quiet`). Done.** Hooks, cues, scoped delivery and single-reminder deduplication (`79a209d`): 3/3 PASS (plugin arm, 1 try, 5.6–25.5 ms hook latency).
-
-**Blocks 1–4. Done.** Hook probe (16 payloads, DESIGN.md 8b); runner `harness/run.py` (never starts `claude` in this repo); 12 scenarios in `harness/scenarios/`; store, records, `redact()` and generated files (45-line/10,000-char budget).
+**Blocks 1–6. Done.** Hook probe (DESIGN.md 8b), runner, 12 scenarios; store, records, `redact()`, generated files; hooks, cues and scope (`79a209d`); guards, Bash write blocking and lessons (`206b842`).
 - **At risk:** the bare arm can pass the behaviour checks of `remember`, `clean` and `scope` by writing CLAUDE.md itself; their store checks still fail it.
 
 ## Assumptions that turned out wrong
