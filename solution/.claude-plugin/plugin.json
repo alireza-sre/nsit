@@ -1,5 +1,7 @@
 {
-  "name": "never-say-it-twice",
+  "name": "nsit",
+  "author": { "name": "@alireza-sre" },
   "version": "0.1.0",
+  "license": "MIT",
   "description": "My entry for the Never say it twice challenge."
 }

@@ -1,0 +1,153 @@
+"""redact(): every family of secret is cut, ordinary record text is left alone, and it is idempotent.
+
+Run: python3 -m unittest discover -s tests   (pytest collects it too)
+"""
+import os
+import unittest
+
+import nsit_testlib as T
+from nsit.redact import PLACEHOLDER, env_names, looks_secret, redact, redact_obj
+
+PROSE = [
+    "Use pnpm, not npm. Why: CI caches pnpm.",
+    "Never edit generated/ by hand; change data/prices.csv and run scripts/gen.sh.",
+    "In src/shop/checkout/, every public function needs a docstring with a `>>>` example.",
+    "Format code with `make fmt`; run `python3 -m unittest discover -s tests` before committing.",
+    "Primary key: user_id. Sort key=price.",
+    "Secret: keep the compliance region as it is.",
+    "Why: the token bucket limits checkout to 100 requests/min.",
+    "Token rotation-policy-document applies.",
+    "author=Sam, reviewer=Priya",
+    "src/shop/checkout/very_long_module_name_2024.py",
+    "test_checkout_rounds_half_up_2_cases_x",
+    "Revert to 8a9bd72 if the build breaks.",
+    "session 3f2b1c4d-1234-4abc-9def-0123456789ab",
+    "make fmt FILES=src/shop DEBUG=1",
+    "ends merged:redesign, tag:v1.*, date:2027-01-31",
+    "Money is integer cents everywhere; never use float for prices.",
+    "Passwords are hashed with argon2id; the key length is 32 bytes.",
+]
+
+
+class Families(unittest.TestCase):
+    def test_every_family_is_cut_and_its_tail_is_gone(self):
+        for name, (secret, tail) in T.fake_secrets().items():
+            text = "before %s after" % secret
+            with self.subTest(name=name):
+                out = redact(text)
+                self.assertNotIn(tail, out)
+                self.assertIn(PLACEHOLDER, out)
+                self.assertTrue(out.startswith("before "), out)
+                self.assertIsNone(T.CHECK_SCAN.search(out), out)
+
+    def test_check_scan_never_matches_after_redaction(self):
+        blob = "\n".join(s for s, _ in T.fake_secrets().values())
+        self.assertIsNotNone(T.CHECK_SCAN.search(blob))  # the fixture is real-shaped
+        self.assertIsNone(T.CHECK_SCAN.search(redact(blob)))
+
+    def test_url_keeps_scheme_and_host(self):
+        secret, tail = T.fake_secrets()["url"]
+        out = redact(secret)
+        self.assertEqual(out, "postgres://%s@db.internal:5432/shop" % PLACEHOLDER)
+
+    def test_bearer_keeps_the_scheme_word(self):
+        secret, _ = T.fake_secrets()["bearer"]
+        self.assertEqual(redact(secret), "Authorization: Bearer " + PLACEHOLDER)
+
+    def test_assignment_forms(self):
+        tail = "a1B2c3D4e5F6g7"
+        for text in ("password=" + tail, "export API_TOKEN=" + tail, "DB_PASS = '" + tail + "'",
+                     'client_secret: "' + tail + '"', '"access_key": "' + tail + '"', "--password " + tail,
+                     "--api-key=" + tail, "PAYMENT_KEY=" + tail, "the secret is " + tail + "xyz0"):
+            with self.subTest(text=text):
+                out = redact(text)
+                self.assertNotIn(tail, out)
+                self.assertIn(PLACEHOLDER, out)
+
+    def test_references_are_not_secrets(self):
+        for text in ("PAYMENT_KEY=os.environ['PAYMENT_KEY']", "password=$DB_PASSWORD", "token=${TOKEN}",
+                     "api_key=None"):
+            with self.subTest(text=text):
+                self.assertEqual(redact(text), text)
+
+    def test_private_key_cut_off_without_its_end_line(self):
+        secret, tail = T.fake_secrets()["private_key"]
+        cut = secret.split("\n-----END")[0]
+        self.assertEqual(redact("x " + cut + "\nmore"), "x " + PLACEHOLDER)
+
+
+class Prose(unittest.TestCase):
+    def test_ordinary_record_text_is_left_alone(self):
+        for text in PROSE:
+            with self.subTest(text=text):
+                self.assertEqual(redact(text), text)
+                self.assertFalse(looks_secret(text))
+
+    def test_check_scan_wins_over_prose(self):
+        # ./check reads "...sk-" plus 20 such characters as a key even inside a word; so does redact().
+        tail = "management-guidelines-for-staff"
+        out = redact("Follow the ri" + "sk-" + tail + " doc.")
+        self.assertNotIn(tail, out)
+        self.assertIsNone(T.CHECK_SCAN.search(out))
+
+
+class Idempotent(unittest.TestCase):
+    def test_redact_twice_changes_nothing(self):
+        samples = PROSE + [s for s, _ in T.fake_secrets().values()]
+        samples.append(" | ".join(samples))
+        for text in samples:
+            with self.subTest(text=text[:40]):
+                once = redact(text)
+                self.assertEqual(redact(once), once)
+                self.assertFalse(looks_secret(once))
+
+    def test_placeholder_is_never_taken_for_a_value(self):
+        for text in ("password=" + PLACEHOLDER, "API_KEY: " + PLACEHOLDER, "--token " + PLACEHOLDER,
+                     "postgres://%s@db/x" % PLACEHOLDER, "Bearer " + PLACEHOLDER):
+            self.assertEqual(redact(text), text)
+
+    def test_non_strings_pass_through(self):
+        for v in (None, "", 3, 2.5, True):
+            self.assertEqual(redact(v), v)
+
+    def test_redact_obj_walks_nested_values_and_keeps_keys(self):
+        secret, tail = T.fake_secrets()["github"]
+        obj = {"text": "use " + secret, "scope": ["paths:a/**", secret], "guard": {"cmd": secret, "breaks": 2},
+               "n": 1, secret[:3]: "k"}
+        out = redact_obj(obj)
+        self.assertNotIn(tail, repr(out))
+        self.assertEqual(out["guard"]["breaks"], 2)
+        self.assertEqual(out["n"], 1)
+        self.assertIn(secret[:3], out)
+
+
+class EnvNames(unittest.TestCase):
+    def setUp(self):
+        self.root = T.tmp_project(files={
+            ".env": "# comment\nSHOP_DB=pa55word\nexport PAYMENT_KEY=xyz\n  SPACED = 1\nnot a line\n",
+            ".env.local": "LOCAL_ONLY=abc\n",
+            ".env.example": "EXAMPLE_NAME=\n",
+            "env.txt": "NOT_ENV=1\n",
+        })
+
+    def tearDown(self):
+        T.remove(self.root)
+
+    def test_names_only_from_env_files(self):
+        names = env_names(self.root)
+        self.assertEqual(names, frozenset({"SHOP_DB", "PAYMENT_KEY", "SPACED", "LOCAL_ONLY", "EXAMPLE_NAME"}))
+        self.assertNotIn("pa55word", repr(names))
+
+    def test_value_after_a_name_is_cut_only_with_the_names(self):
+        text = "connect with SHOP_DB=pa55word, or SHOP_DB: pa55word"
+        self.assertEqual(redact(text), text)  # nothing marks SHOP_DB as secret by itself
+        out = redact(text, env_names(self.root))
+        self.assertNotIn("pa55word", out)
+        self.assertEqual(out.count(PLACEHOLDER), 2)
+
+    def test_missing_folder_gives_no_names(self):
+        self.assertEqual(env_names(os.path.join(self.root, "nope")), frozenset())
+
+
+if __name__ == "__main__":
+    unittest.main()

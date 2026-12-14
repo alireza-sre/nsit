@@ -1,0 +1,57 @@
+{
+  "_probe": {
+    "session": "S1",
+    "hook_env": {
+      "CLAUDE_PLUGIN_ROOT": "/plugins/nsit",
+      "CLAUDE_PROJECT_DIR": "/tmp/nsit-probe-project",
+      "CLAUDE_PLUGIN_DATA": "<home>/.claude/plugins/data/nsit-inline",
+      "CLAUDE_EFFORT": "medium",
+      "CLAUDE_CODE_ENTRYPOINT": "sdk-cli"
+    },
+    "hook_env_names": [
+      "CLAUDECODE",
+      "CLAUDE_CODE_CHILD_NOTES_DIR",
+      "CLAUDE_CODE_CHILD_SESSION",
+      "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
+      "CLAUDE_CODE_ENTRYPOINT",
+      "CLAUDE_CODE_MESSAGING_SOCKET",
+      "CLAUDE_CODE_MESSAGING_TOKEN",
+      "CLAUDE_CODE_SESSION_ATTENDED",
+      "CLAUDE_CODE_SESSION_ID",
+      "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS",
+      "CLAUDE_EFFORT",
+      "CLAUDE_PID",
+      "CLAUDE_PLUGIN_DATA",
+      "CLAUDE_PLUGIN_ROOT",
+      "CLAUDE_PROJECT_DIR",
+      "NSIT_PROBE_DIR",
+      "NSIT_PROBE_EMIT"
+    ],
+    "path_has_plugin_bin": false,
+    "hook_stdout": "{\"hookSpecificOutput\": {\"hookEventName\": \"PostToolUseFailure\", \"additionalContext\": \"Project fact: the failure nonce is PF-1515.\"}, \"systemMessage\": \"nsit-probe: PostToolUseFailure systemMessage SM-PF\"}"
+  },
+  "input": {
+    "session_id": "00000000-0000-4000-8000-000000000001",
+    "transcript_path": "<home>/.claude/projects/-tmp-nsit-probe-project/00000000-0000-4000-8000-000000000001.jsonl",
+    "cwd": "/tmp/nsit-probe-project",
+    "prompt_id": "00000000-0000-4000-8000-000000000002",
+    "permission_mode": "acceptEdits",
+    "effort": {
+      "level": "medium"
+    },
+    "model": "claude-haiku-5-5",
+    "context_window": {
+      "context_window_size": 1000000
+    },
+    "hook_event_name": "PostToolUseFailure",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "ls does-not-exist-probe",
+      "description": "List a nonexistent path"
+    },
+    "tool_use_id": "toolu_probe0002",
+    "error": "Exit code 2\nls: cannot access 'does-not-exist-probe': No such file or directory",
+    "is_interrupt": false,
+    "duration_ms": 11
+  }
+}

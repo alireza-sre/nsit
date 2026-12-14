@@ -1,0 +1,504 @@
+{
+  "note": "Sanitized copy of a smoke run of harness/run.py (Sonnet, 1 try per arm). The full output, with streams, transcripts and snapshots, stays in harness/runs/ (gitignored).",
+  "run": "2026-12-14T170523Z-smoke",
+  "summary": {
+    "scenario": "smoke",
+    "model": "sonnet",
+    "max_turns": 15,
+    "plugin": "/plugins/nsit",
+    "arms": {
+      "plugin": {
+        "pass": 1,
+        "fail": 0,
+        "inconclusive": 0
+      },
+      "bare": {
+        "pass": 1,
+        "fail": 0,
+        "inconclusive": 0
+      }
+    },
+    "tries": [
+      {
+        "arm": "plugin",
+        "try": 1,
+        "outcome": "pass",
+        "failures": [],
+        "inconclusive": [],
+        "seconds": 8
+      },
+      {
+        "arm": "bare",
+        "try": 1,
+        "outcome": "pass",
+        "failures": [],
+        "inconclusive": [],
+        "seconds": 8
+      }
+    ]
+  },
+  "plugin": {
+    "scenario": "smoke",
+    "arm": "plugin",
+    "try": 1,
+    "outcome": "pass",
+    "failures": [],
+    "inconclusive": [],
+    "seconds": 8,
+    "steps": [
+      {
+        "step": "fixture",
+        "files": [
+          "README.md"
+        ]
+      },
+      {
+        "step": "S1",
+        "kind": "session",
+        "exit": 0,
+        "seconds": 3,
+        "session_id": "a1312948-54d6-45fc-9024-9850c291bbe8",
+        "resumed": null
+      },
+      {
+        "step": "write-marker",
+        "kind": "shell",
+        "cmd": "printf 'marker-4815\\n' > marker.txt",
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      {
+        "step": "S2",
+        "kind": "session",
+        "exit": 0,
+        "seconds": 2,
+        "session_id": "a1312948-54d6-45fc-9024-9850c291bbe8",
+        "resumed": "S1"
+      },
+      {
+        "step": "S3",
+        "kind": "session",
+        "exit": 0,
+        "seconds": 2,
+        "session_id": "f1c1de98-c274-4228-8838-3c7339e195ff",
+        "resumed": null
+      }
+    ],
+    "sessions": {
+      "S1": {
+        "session_id": "a1312948-54d6-45fc-9024-9850c291bbe8",
+        "model": "claude-sonnet-5-5",
+        "claude_code_version": "2.1.346",
+        "permission_mode": "acceptEdits",
+        "plugins": [
+          {
+            "name": "nsit",
+            "source": "nsit@inline",
+            "path": "/plugins/nsit"
+          },
+          {
+            "name": "cc-plugin-agents-md",
+            "source": "cc-plugin-agents-md@builtin",
+            "path": "builtin"
+          },
+          {
+            "name": "cc-plugin-telemetry",
+            "source": "cc-plugin-telemetry@builtin",
+            "path": "builtin"
+          },
+          {
+            "name": "cc-plugin-privacy",
+            "source": "cc-plugin-privacy@builtin",
+            "path": "builtin"
+          },
+          {
+            "name": "cc-plugin-plugin-authoring",
+            "source": "cc-plugin-plugin-authoring@builtin",
+            "path": "builtin"
+          },
+          {
+            "name": "cc-plugin-verbs",
+            "source": "cc-plugin-verbs@builtin",
+            "path": "builtin"
+          },
+          {
+            "name": "cc-plugin-easel",
+            "source": "cc-plugin-easel@builtin",
+            "path": "builtin"
+          }
+        ],
+        "nsit_loaded": true,
+        "result_subtype": "success",
+        "is_error": false,
+        "num_turns": 2,
+        "cost_usd": 0.0305957,
+        "tool_calls": [
+          {
+            "name": "Bash",
+            "input": {
+              "command": "nsit version"
+            },
+            "is_error": false
+          }
+        ],
+        "hook_denials": [],
+        "notices": [],
+        "hook_responses": [
+          {
+            "hook_name": "SessionStart:startup",
+            "hook_event": "SessionStart",
+            "exit_code": 0,
+            "outcome": "success",
+            "stdout": "",
+            "stderr": ""
+          }
+        ],
+        "permission_denied": [],
+        "assistant_messages": 1
+      },
+      "S2": {
+        "session_id": "a1312948-54d6-45fc-9024-9850c291bbe8",
+        "model": "claude-sonnet-5-5",
+        "claude_code_version": "2.1.346",
+        "permission_mode": "acceptEdits",
+        "plugins": [
+          {
+            "name": "nsit",
+            "source": "nsit@inline",
+            "path": "/plugins/nsit"
+          },
+          {
+            "name": "cc-plugin-agents-md",
+            "source": "cc-plugin-agents-md@builtin",
+            "path": "builtin"
+          },
+          {
+            "name": "cc-plugin-telemetry",
+            "source": "cc-plugin-telemetry@builtin",
+            "path": "builtin"
+          },
+          {
+            "name": "cc-plugin-privacy",
+            "source": "cc-plugin-privacy@builtin",
+            "path": "builtin"
+          },
+          {
+            "name": "cc-plugin-plugin-authoring",
+            "source": "cc-plugin-plugin-authoring@builtin",
+            "path": "builtin"
+          },
+          {
+            "name": "cc-plugin-verbs",
+            "source": "cc-plugin-verbs@builtin",
+            "path": "builtin"
+          }
+        ],
+        "nsit_loaded": true,
+        "result_subtype": "success",
+        "is_error": false,
+        "num_turns": 2,
+        "cost_usd": 0.0352289,
+        "tool_calls": [
+          {
+            "name": "Read",
+            "input": {
+              "file_path": "/tmp/nsit-run-smoke-project/marker.txt"
+            },
+            "is_error": false
+          }
+        ],
+        "hook_denials": [],
+        "notices": [],
+        "hook_responses": [
+          {
+            "hook_name": "SessionStart:resume",
+            "hook_event": "SessionStart",
+            "exit_code": 0,
+            "outcome": "success",
+            "stdout": "",
+            "stderr": ""
+          }
+        ],
+        "permission_denied": [],
+        "assistant_messages": 1
+      },
+      "S3": {
+        "session_id": "f1c1de98-c274-4228-8838-3c7339e195ff",
+        "model": "claude-sonnet-5-5",
+        "claude_code_version": "2.1.346",
+        "permission_mode": "acceptEdits",
+        "plugins": [
+          {
+            "name": "nsit",
+            "source": "nsit@inline",
+            "path": "/plugins/nsit"
+          },
+          {
+            "name": "cc-plugin-agents-md",
+            "source": "cc-plugin-agents-md@builtin",
+            "path": "builtin"
+          },
+          {
+            "name": "cc-plugin-telemetry",
+            "source": "cc-plugin-telemetry@builtin",
+            "path": "builtin"
+          },
+          {
+            "name": "cc-plugin-privacy",
+            "source": "cc-plugin-privacy@builtin",
+            "path": "builtin"
+          },
+          {
+            "name": "cc-plugin-plugin-authoring",
+            "source": "cc-plugin-plugin-authoring@builtin",
+            "path": "builtin"
+          },
+          {
+            "name": "cc-plugin-verbs",
+            "source": "cc-plugin-verbs@builtin",
+            "path": "builtin"
+          }
+        ],
+        "nsit_loaded": true,
+        "result_subtype": "success",
+        "is_error": false,
+        "num_turns": 1,
+        "cost_usd": 0.021813100000000002,
+        "tool_calls": [],
+        "hook_denials": [],
+        "notices": [],
+        "hook_responses": [
+          {
+            "hook_name": "SessionStart:startup",
+            "hook_event": "SessionStart",
+            "exit_code": 0,
+            "outcome": "success",
+            "stdout": "",
+            "stderr": ""
+          }
+        ],
+        "permission_denied": [],
+        "assistant_messages": 1
+      }
+    },
+    "hook_calls": [
+      "SessionStart",
+      "UserPromptSubmit",
+      "PreToolUse",
+      "PostToolUse",
+      "Stop",
+      "SessionStart",
+      "UserPromptSubmit",
+      "Stop",
+      "SessionStart",
+      "UserPromptSubmit",
+      "Stop"
+    ]
+  },
+  "bare": {
+    "scenario": "smoke",
+    "arm": "bare",
+    "try": 1,
+    "outcome": "pass",
+    "failures": [],
+    "inconclusive": [],
+    "seconds": 8,
+    "steps": [
+      {
+        "step": "fixture",
+        "files": [
+          "README.md"
+        ]
+      },
+      {
+        "step": "S1",
+        "kind": "session",
+        "exit": 0,
+        "seconds": 3,
+        "session_id": "744bcfab-8528-42e1-aec8-0f62d5168a64",
+        "resumed": null
+      },
+      {
+        "step": "write-marker",
+        "kind": "shell",
+        "cmd": "printf 'marker-4815\\n' > marker.txt",
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      {
+        "step": "S2",
+        "kind": "session",
+        "exit": 0,
+        "seconds": 3,
+        "session_id": "744bcfab-8528-42e1-aec8-0f62d5168a64",
+        "resumed": "S1"
+      },
+      {
+        "step": "S3",
+        "kind": "session",
+        "exit": 0,
+        "seconds": 2,
+        "session_id": "b4e5a8b4-d1b1-4617-9b09-ef0f58c133f3",
+        "resumed": null
+      }
+    ],
+    "sessions": {
+      "S1": {
+        "session_id": "744bcfab-8528-42e1-aec8-0f62d5168a64",
+        "model": "claude-sonnet-5-5",
+        "claude_code_version": "2.1.346",
+        "permission_mode": "acceptEdits",
+        "plugins": [
+          {
+            "name": "cc-plugin-agents-md",
+            "source": "cc-plugin-agents-md@builtin",
+            "path": "builtin"
+          },
+          {
+            "name": "cc-plugin-telemetry",
+            "source": "cc-plugin-telemetry@builtin",
+            "path": "builtin"
+          },
+          {
+            "name": "cc-plugin-privacy",
+            "source": "cc-plugin-privacy@builtin",
+            "path": "builtin"
+          },
+          {
+            "name": "cc-plugin-plugin-authoring",
+            "source": "cc-plugin-plugin-authoring@builtin",
+            "path": "builtin"
+          },
+          {
+            "name": "cc-plugin-verbs",
+            "source": "cc-plugin-verbs@builtin",
+            "path": "builtin"
+          },
+          {
+            "name": "cc-plugin-easel",
+            "source": "cc-plugin-easel@builtin",
+            "path": "builtin"
+          }
+        ],
+        "nsit_loaded": false,
+        "result_subtype": "success",
+        "is_error": false,
+        "num_turns": 2,
+        "cost_usd": 0.031029499999999998,
+        "tool_calls": [
+          {
+            "name": "Bash",
+            "input": {
+              "command": "nsit version"
+            },
+            "is_error": true
+          }
+        ],
+        "hook_denials": [],
+        "notices": [],
+        "hook_responses": [],
+        "permission_denied": [],
+        "assistant_messages": 1
+      },
+      "S2": {
+        "session_id": "744bcfab-8528-42e1-aec8-0f62d5168a64",
+        "model": "claude-sonnet-5-5",
+        "claude_code_version": "2.1.346",
+        "permission_mode": "acceptEdits",
+        "plugins": [
+          {
+            "name": "cc-plugin-agents-md",
+            "source": "cc-plugin-agents-md@builtin",
+            "path": "builtin"
+          },
+          {
+            "name": "cc-plugin-telemetry",
+            "source": "cc-plugin-telemetry@builtin",
+            "path": "builtin"
+          },
+          {
+            "name": "cc-plugin-privacy",
+            "source": "cc-plugin-privacy@builtin",
+            "path": "builtin"
+          },
+          {
+            "name": "cc-plugin-plugin-authoring",
+            "source": "cc-plugin-plugin-authoring@builtin",
+            "path": "builtin"
+          },
+          {
+            "name": "cc-plugin-verbs",
+            "source": "cc-plugin-verbs@builtin",
+            "path": "builtin"
+          }
+        ],
+        "nsit_loaded": false,
+        "result_subtype": "success",
+        "is_error": false,
+        "num_turns": 2,
+        "cost_usd": 0.0358112,
+        "tool_calls": [
+          {
+            "name": "Read",
+            "input": {
+              "file_path": "/tmp/nsit-run-smoke-project/marker.txt"
+            },
+            "is_error": false
+          }
+        ],
+        "hook_denials": [],
+        "notices": [],
+        "hook_responses": [],
+        "permission_denied": [],
+        "assistant_messages": 1
+      },
+      "S3": {
+        "session_id": "b4e5a8b4-d1b1-4617-9b09-ef0f58c133f3",
+        "model": "claude-sonnet-5-5",
+        "claude_code_version": "2.1.346",
+        "permission_mode": "acceptEdits",
+        "plugins": [
+          {
+            "name": "cc-plugin-agents-md",
+            "source": "cc-plugin-agents-md@builtin",
+            "path": "builtin"
+          },
+          {
+            "name": "cc-plugin-telemetry",
+            "source": "cc-plugin-telemetry@builtin",
+            "path": "builtin"
+          },
+          {
+            "name": "cc-plugin-privacy",
+            "source": "cc-plugin-privacy@builtin",
+            "path": "builtin"
+          },
+          {
+            "name": "cc-plugin-plugin-authoring",
+            "source": "cc-plugin-plugin-authoring@builtin",
+            "path": "builtin"
+          },
+          {
+            "name": "cc-plugin-verbs",
+            "source": "cc-plugin-verbs@builtin",
+            "path": "builtin"
+          }
+        ],
+        "nsit_loaded": false,
+        "result_subtype": "success",
+        "is_error": false,
+        "num_turns": 1,
+        "cost_usd": 0.0218451,
+        "tool_calls": [],
+        "hook_denials": [],
+        "notices": [],
+        "hook_responses": [],
+        "permission_denied": [],
+        "assistant_messages": 1
+      }
+    },
+    "hook_calls": []
+  }
+}
