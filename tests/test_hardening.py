@@ -135,6 +135,26 @@ class NeverCrashTests(unittest.TestCase):
                 with self.subTest(event=event, fields=str(fields)[:40]):
                     self.assertFailsOpen(dict(fields, hook_event_name=event))
 
+    def test_a_read_hook_decides_before_loading_anything(self):
+        """PostToolUse now hears every Read: an ordinary Read must cost nothing and write nothing."""
+        before = {p: os.stat(os.path.join(self.root, ".claude/nsit", p)).st_mtime_ns
+                  for p in os.listdir(os.path.join(self.root, ".claude/nsit"))}
+        code = ("import sys; sys.path.insert(0, %r); from nsit import hook as H; "
+                "H._on_post_tool({'tool_name': 'Read', 'session_id': 's', 'tool_input': {'file_path': %r}}, %r); "
+                "print(sorted(m for m in sys.modules if m.startswith('nsit.')))"
+                % (T.SOLUTION, os.path.join(self.root, "src/a.py"), self.root))
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=20)
+        self.assertEqual(r.stdout.strip(), "['nsit.hook']", r.stderr)
+        after = {p: os.stat(os.path.join(self.root, ".claude/nsit", p)).st_mtime_ns
+                 for p in os.listdir(os.path.join(self.root, ".claude/nsit"))}
+        self.assertEqual(after, before)
+        for path in (os.path.join(self.root, "src/a.py"), ["x"], None, 7, "/etc/nsit-x.md"):
+            with self.subTest(path=path):
+                r, took = self.assertFailsOpen({"hook_event_name": "PostToolUse", "tool_name": "Read", "session_id": "s",
+                                                "cwd": self.root, "tool_input": {"file_path": path}})
+                self.assertEqual(r.stdout, b"")
+                self.assertLess(took, 2.0)
+
     def test_a_held_store_lock_never_hangs_a_hook(self):
         os.makedirs(os.path.join(self.root, ".claude/nsit/state"), exist_ok=True)
         fd = os.open(os.path.join(self.root, ".claude/nsit/state/lock"), os.O_RDWR | os.O_CREAT, 0o600)
@@ -203,6 +223,10 @@ class NoTraceTests(unittest.TestCase):
              "tool_response": {"stdout": ""}},
             {"hook_event_name": "InstructionsLoaded", "load_reason": "path_glob_match",
              "file_path": os.path.join(root, ".claude/rules/nsit-x.md")},
+            {"hook_event_name": "PostToolUse", "tool_name": "Read",
+             "tool_input": {"file_path": os.path.join(root, "src/a.py")}, "tool_response": {}},
+            {"hook_event_name": "PostToolUse", "tool_name": "Read",
+             "tool_input": {"file_path": os.path.join(root, ".claude/rules/nsit-x.md")}, "tool_response": {}},
             {"hook_event_name": "Stop", "stop_hook_active": False},
             {"hook_event_name": "PreCompact", "trigger": "manual"},
             {"hook_event_name": "SessionStart", "source": "compact"},

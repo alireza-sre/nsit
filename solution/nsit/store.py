@@ -173,6 +173,12 @@ class Store:
             self._names = env_names(self.root)
         return self._names
 
+    def redact_obj(self, obj):
+        return redact_obj(obj, self.names)
+
+    def looks_secret(self, text):
+        return looks_secret(text, self.names)
+
     def redact(self, text):
         return redact(text, self.names)
 

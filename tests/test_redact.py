@@ -110,6 +110,23 @@ class Idempotent(unittest.TestCase):
         for v in (None, "", 3, 2.5, True):
             self.assertEqual(redact(v), v)
 
+    def test_redact_obj_redacts_keys_that_hold_text(self):
+        """state/failures.json keys by command signature and loads.json by file name: a secret there was dropped
+        silently (the write was refused) instead of redacted."""
+        secret, tail = T.fake_secrets()["github_pat"]
+        out = redact_obj({"deploy:" + secret: ["s-1"], "nsit-%s.md" % secret: {"count": 1}, "token": "x"})
+        self.assertNotIn(tail, repr(out))
+        self.assertIn("token", out)  # a plain field name stays
+        self.assertEqual(len(out), 3)
+
+    def test_an_absolute_path_with_a_random_suffix_is_not_a_secret(self):
+        """Hook output now goes through redact() whole: /tmp/nsit-run-clean-n6la4b3v/CLAUDE.md was cut."""
+        for path in ("/tmp/nsit-run-clean-n6la4b3v/CLAUDE.md", "see /tmp/nsit-run-quiet-g_di237p/CLAUDE.md here",
+                     "~/work/build-2026-12-15T150610Z-2a/out.log", "./node_modules/.cache/v8-compile-1a2b3c4d/x9.js"):
+            self.assertEqual(redact(path), path)
+        b64 = "/K7MDENG/bPxRfiCYEXAMPLEKEY12345678aB3dE5fG7hJ9kL"  # a long random part is still cut
+        self.assertNotIn("bPxRfiCYEXAMPLEKEY12345678aB3dE5fG7hJ9kL", redact(b64))
+
     def test_redact_obj_walks_nested_values_and_keeps_keys(self):
         secret, tail = T.fake_secrets()["github"]
         obj = {"text": "use " + secret, "scope": ["paths:a/**", secret], "guard": {"cmd": secret, "breaks": 2},
@@ -118,7 +135,7 @@ class Idempotent(unittest.TestCase):
         self.assertNotIn(tail, repr(out))
         self.assertEqual(out["guard"]["breaks"], 2)
         self.assertEqual(out["n"], 1)
-        self.assertIn(secret[:3], out)
+        self.assertIn(secret[:3], out)  # a short key that isn't secret stays as it was
 
 
 class EnvNames(unittest.TestCase):

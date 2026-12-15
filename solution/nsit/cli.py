@@ -23,16 +23,38 @@ def main(argv, t0=None):
     if cmd in ("version", "--version"):
         print("nsit " + __version__)
         return 0
+    import contextlib
+    import io
+
+    buf = io.StringIO()
     try:
-        return _commands(argv)
+        with contextlib.redirect_stdout(buf):
+            code = _commands(argv)
     except Exception as exc:  # the first line still starts with "nsit:"; the details go to state/errors.log
-        print("nsit: failed: %s" % type(exc).__name__)
+        print("nsit: failed: %s" % type(exc).__name__, file=buf)
         try:
             from .store import Store, find_root
             Store(find_root()).log_error(exc)
         except Exception:
             pass
-        return 3
+        code = 3
+    finally:
+        sys.stdout.write(_redacted_output(buf.getvalue(), argv))
+        sys.stdout.flush()
+    return code
+
+
+def _redacted_output(text, argv):
+    """What a command prints reaches Claude's context: it goes through redact() as one text, with the names of
+    the project's .env variables (DESIGN.md section 14)."""
+    from .redact import env_names, redact
+    try:
+        from .store import find_root
+        root = argv[argv.index("--root") + 1] if "--root" in argv[:-1] else find_root()
+        names = env_names(root)
+    except Exception:
+        names = ()
+    return redact(text, names)
 
 
 def _parser():
@@ -288,11 +310,12 @@ def _cmd_forget(store, raw_id, purge=False, raw_session=None):
                 try:
                     ev = json.loads(s)
                 except ValueError:
-                    kept.append(s)
+                    kept.append(store.redact(s))
                     continue
                 if isinstance(ev, dict) and ev.get("id") == rid:
                     continue
-                kept.append(s)
+                kept.append(json.dumps(store.redact_obj(ev), ensure_ascii=False, separators=(",", ":"))
+                            if store.looks_secret(s) else s)
             data = ("\n".join(kept) + ("\n" if kept else "")).encode("utf-8")
             atomic_write(store.events_path, data)
         regenerate(store)

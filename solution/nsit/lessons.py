@@ -18,7 +18,7 @@ import shlex
 from . import records as R
 from .cues import _cli_cmd
 from .guards import _split_bash_segments, parse_nsit_cli
-from .redact import looks_secret, redact
+from .redact import looks_secret, redact, redact_obj
 from .store import atomic_write
 
 MAX_RECENT_FAILURES = 8
@@ -246,6 +246,7 @@ def _bump_failure_history(store, key, session_id):
             sessions.append(session_id)
             sessions = sessions[-10:]
             cur[key] = sessions
+            cur = redact_obj(cur, store.names)
             raw = json.dumps(cur, ensure_ascii=False, indent=2) + "\n"
             if not looks_secret(raw, store.names):
                 atomic_write(path, raw.encode("utf-8"))

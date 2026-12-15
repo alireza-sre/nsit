@@ -5,6 +5,9 @@ Test switches:
                          (`elapsed_ms`, from bin/nsit's first line), and any error (type and line only).
 - NSIT_PROBE_EMIT=<file> answer with test outputs from a JSON file instead (see harness/probe.py).
 
+The probe log is the one place nsit keeps raw input, by design: it exists only while the harness sets
+NSIT_PROBE_DIR (outside the project), and the canaries scenario reads it to prove a canary reached the hooks.
+
 Always exits 0 (fail open): any internal exception is reported on stderr as class and line only, and written
 to `.claude/nsit/state/errors.log` once the store exists, never with the input text.
 """
@@ -41,7 +44,7 @@ def run(t0=None):
             event = data.get("hook_event_name", "unknown")
         out = _probe_answer(event, data, raw, probe_dir) if probe_dir else None
         if out is None:
-            out = _answer(event, data)
+            out = _redacted(_answer(event, data), data)
         if isinstance(out, (dict, list)):
             text = json.dumps(out)
         elif isinstance(out, str):
@@ -68,6 +71,15 @@ def run(t0=None):
         except Exception as exc:
             sys.stderr.write("nsit hook error: probe log: %s\n" % type(exc).__name__)
     return 0
+
+
+def _redacted(out, data):
+    """Every answer goes through redact() once more as a whole, whatever built it (DESIGN.md section 14)."""
+    if out is None:
+        return None
+    from .redact import env_names, redact, redact_obj
+    names = env_names(_fast_root(data))
+    return redact(out, names) if isinstance(out, str) else redact_obj(out, names)
 
 
 def _fast_root(data):
@@ -412,14 +424,13 @@ def _on_pre_tool(data, root):
 
 
 def _on_post_tool(data, root):
+    tool = str(data.get("tool_name") or "")
+    if tool == "Read":  # every Read lands here: decide before importing anything
+        return _on_read(data, root)
     from .guards import parse_nsit_cli, record_guard_break
     from .lessons import masked_failure, record_failure, spot_fix
     from .state import load_session, save_session
     from .store import Store
-
-    tool = str(data.get("tool_name") or "")
-    if tool == "Read":
-        return _on_read(data, root)
     session_id = str(data.get("session_id") or "")
     tool_use_id = str(data.get("tool_use_id") or "")
     plugin_root = os.environ.get("CLAUDE_PLUGIN_ROOT") or ""
@@ -555,9 +566,11 @@ def _on_read(data, root):
     """Claude Read one of nsit's rules files itself. Claude Code then doesn't load that file again for a matching
     path (measured: 0 of 2 sessions, 1 of 1 without the Read), so the Read is what showed the rules: log it as
     shown, or PreToolUse would give the same records a second time."""
+    tool_input = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
+    if "/.claude/rules/nsit-" not in "/" + str(tool_input.get("file_path") or "").replace("\\", "/"):
+        return None
     from .scope import project_rel_path
 
-    tool_input = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
     rel = project_rel_path(root, str(data.get("cwd") or root), tool_input.get("file_path") or "")
     base = os.path.basename(rel or "")
     if rel and rel == ".claude/rules/" + base and base.startswith("nsit-") and base.endswith(".md"):
@@ -694,3 +707,4 @@ def _record(probe_dir, event, raw, text, error=None, elapsed_ms=None):
     name = "%d-%d-%s.json" % (time.time_ns(), os.getpid(), event)
     with open(os.path.join(probe_dir, name), "w", encoding="utf-8") as fh:
         json.dump(entry, fh, indent=2)
+

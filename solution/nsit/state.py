@@ -34,7 +34,11 @@ def temp_state_dir():
 
 
 def safe_session_key(session_id):
-    cleaned = _SAFE_ID.sub("_", str(session_id or "").strip()).strip("._")
+    """The state file's name. A session id that looks secret is never part of a file name: it is hashed."""
+    session_id = str(session_id or "").strip()
+    if looks_secret(session_id):
+        return "h-" + hashlib.sha1(session_id.encode("utf-8", "replace")).hexdigest()[:20] + ".json"
+    cleaned = _SAFE_ID.sub("_", session_id).strip("._")
     return (cleaned[:80] or "unknown") + ".json"
 
 
@@ -46,7 +50,7 @@ def _active_session_path(root):
 def set_active_session(root, session_id):
     """Remember which session just invoked a hook in `root`, in temp state only (never inside the project)."""
     sid = re.sub(r"[^A-Za-z0-9_.:-]", "", str(session_id or ""))[:100]
-    if not root or not sid:
+    if not root or not sid or looks_secret(sid):
         return
     tmp_dir = temp_state_dir()
     os.makedirs(tmp_dir, mode=0o700, exist_ok=True)

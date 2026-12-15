@@ -103,6 +103,8 @@ def _random_token(tok, min_len):
         return False
     if "/" in tok and not any(ch.isupper() for ch in tok):
         return False  # a path, not base64
+    if tok.startswith(("/", "./", "../", "~/")) and not any(_random_token(seg, 32) for seg in tok.split("/")):
+        return False  # an absolute or relative path whose parts are words (/tmp/nsit-run-n6la4b3v/CLAUDE)
     if min_len >= 32 and digits < max(3, len(tok) // 10):
         return False  # long identifiers (test_checkout_rounds_half_up_2) have few digits
     return _entropy(tok) >= 3.0
@@ -211,11 +213,12 @@ def looks_secret(text, names=()):
 
 
 def redact_obj(obj, names=()):
-    """redact() every string inside a JSON-like value (dict keys are field names and stay as they are)."""
+    """redact() every string inside a JSON-like value, dict keys included: state files key by text (a command
+    signature, a file name), and a field name such as `token` comes through unchanged."""
     if isinstance(obj, str):
         return redact(obj, names)
     if isinstance(obj, dict):
-        return {k: redact_obj(v, names) for k, v in obj.items()}
+        return {(redact(k, names) if isinstance(k, str) else k): redact_obj(v, names) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):
         return [redact_obj(v, names) for v in obj]
     return obj
