@@ -1,15 +1,16 @@
 # Progress
-
 Updated at the end of every block. The design is in [DESIGN.md](DESIGN.md).
 ## Current block
 
 **Block 9: fixes from the 13-scenario run. Done.** Run `2026-12-15T095957Z-13-scenarios` (plugin arm, 2 tries): 8 of 13 passed; `remember`, `scope`, `ends`, `block` and `learn` were diagnosed from their transcripts and fixed:
 - Capture: the cue note fills in `--kind decision` or `rule`, says how to scope, and names the folders and tasks in the prompt; `remember` refuses an unscoped decision or rule whose text names a folder or a task (`--scope global` answers). The SessionStart hint no longer names `.claude/rules/`.
 - Guards: an adopted "never edit `<path>`" line carries its guard from day one (not on `--replaces`); seeded breaks escalate it to block; Bash writes are denied.
-- Delivery: holds come right after guarded records in the budget; a task- or command-scoped hold also sits in the CLAUDE.md block.
+- Delivery: a hold is delivered where its scope says while it holds, and ranks right after guarded records in the budget. (A CLAUDE.md line for task- and command-scoped holds was tried, then reverted: job 3.)
 - Lessons: a failure hidden by `… 2>&1 | tail` (`hiddenRunFailure`, or error output with no pass) is recorded from PostToolUse.
 - Check bugs: `remember` (module-level logger; adopted records), `scope` (nsit's PreToolUse context counts), `ends` (S1's snapshot), `block` (`2>&1` isn't a write), `learn` (failure from output). Scenario design: `block` breaks `gen.sh` so S1 attempts the edit.
 - Tests: 226 unit tests pass (`tests/test_run_findings.py`, five new check tests); one full-suite run of nine had one failure I didn't capture. The fixed checks, rerun on the old run, leave only the plugin bugs. Scenarios (plugin arm, 1 try, `2026-12-15T142209Z-5-scenarios`): **5/5 PASS**.
+
+**Block 9b (owner's follow-up).** Runner keeps a failing try's project, Claude's session folder and full shell output (`f7a3f21`). A hold that names a file is questioned until scoped to it (SKILL.md fixed). PostToolUse on `Read` counts a direct Read of an nsit rules file as shown. `ends` check: the snapshot after S1 or hook output before the merge. `scope` drops the fixture's own `>>>` line before S1 (it was still there when S2 started). 242 tests pass; unexplained earlier unit failure not reproduced in 53 runs.
 
 **Next:** the full run of all 13 scenarios, both arms: `python3 harness/run.py all --tries 2 --bare-tries 1`; CI.
 
@@ -34,6 +35,7 @@ Updated at the end of every block. The design is in [DESIGN.md](DESIGN.md).
 7. **"try-plugin conditions load only this plugin."** Built-in plugins (such as `cc-plugin-agents-md`) still load.
 8. **"`globs` echoes the frontmatter."** `src/**` is reported as `["src"]`.
 9. **"A failed Bash command fires PostToolUseFailure."** Not behind a pipe: `… 2>&1 | tail -20` exits 0 and fires PostToolUse; `tool_response.hiddenRunFailure` is set only sometimes.
+10. **"A path rule loads on the first Read of a matching file."** Not if Claude has Read the rules file itself (0 of 2 probe sessions).
 
 What was confirmed, and what was new and useful (`prompt_id` per turn; the Edit response holds the whole file), is in DESIGN.md section 8b, as rules H1–H12.
 
@@ -54,5 +56,4 @@ Corrections from the docs are in DESIGN.md section 17; corrections from measurem
 
 - Is SessionStart's `systemMessage` shown in the interactive UI? (Check by hand with `./try-plugin`.)
 - Does the built-in `cc-plugin-agents-md` change the AGENTS.md trap (DESIGN.md section 7)? To check with a runner scenario.
-- Does Claude reading a rules file itself, in the turn it Reads a matching file, stop the path rule loading? Seen in both `scope` tries of run `2026-12-15T095957Z`, not isolated.
 - "How I built this" in README.md is for the author to write.

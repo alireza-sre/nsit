@@ -335,15 +335,17 @@ def _cmd_end(store, raw_id, reason, raw_session=None):
 
 
 def _scope_question(args, root):
-    """An unscoped decision or rule whose text names a folder or a task is questioned, not saved: left out,
-    --scope means the whole project, and such a rule usually belongs where it names. `--scope global` answers."""
+    """An unscoped decision or rule whose text names a folder or a task, or a hold whose text names a file, is
+    questioned, not saved: left out, --scope means the whole project, and such a rule usually belongs where it
+    names. `--scope global` answers."""
     from .cues import _hint_label, scope_hints
 
     if args.scope or args.guard or str(args.kind or "").strip().lower() not in ("decision", "rule"):
         return ""  # a guarded rule is enforced wherever its guard matches: the whole project is its scope
     if str(args.origin or "user").strip().lower() not in ("user", "agent"):
         return ""
-    hints = scope_hints(args.text, root)
+    from . import records as R
+    hints = scope_hints(args.text, root, hold=R.parse_ends(args.ends) != R.NO_END if args.ends else False)
     if not hints:
         return ""
     return ("nsit: refused: the text names %s, but no --scope was given, which means the whole project; nothing "

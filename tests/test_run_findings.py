@@ -102,8 +102,10 @@ class CaptureTests(HookCase):
         for extra, kw in (
                 ((), dict(kind="decision", slot="logging.get-logger",
                           text="Log through shop.log.get_logger(); never use print().")),
-                (("--ends", "merged:redesign", "--anchor", "src/shop/checkout/page.py"),
+                (("--ends", "merged:redesign", "--anchor", "src/shop/checkout/page.py", "--scope",
+                  "paths:src/shop/checkout/page.py"),
                  dict(slot="checkout.page-hold", text="Leave src/shop/checkout/page.py alone until redesign merges.")),
+                ((), dict(slot="checkout.page-style", text="Keep src/shop/checkout/page.py free of inline styles.")),
                 ((), dict(kind="fact", slot="checkout.discounts", text="Discount rules live in src/shop/checkout/.")),
                 (("--guard", "tool=Edit,path=generated/**,level=remind"),
                  dict(slot="generated.no-hand-edit", text="Never edit files in generated/ by hand.")),
@@ -113,6 +115,27 @@ class CaptureTests(HookCase):
                 r = self.remember(*extra, **kw)
                 self.assertEqual(r.returncode, 0, r.stdout)
                 self.assertTrue(r.stdout.startswith("nsit: saved "), r.stdout)
+
+    def test_an_unscoped_hold_on_a_file_is_questioned_and_scoped_to_that_file(self):
+        hold = ("--ends", "merged:redesign", "--anchor", "src/shop/checkout/page.py")
+        text = "Leave src/shop/checkout/page.py alone until the redesign branch is merged."
+        r = self.remember(*hold, text=text, slot="checkout.page-hold")
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("names the file src/shop/checkout/page.py", r.stdout)
+        self.assertIn("--scope 'paths:src/shop/checkout/page.py'", r.stdout)
+        self.assertFalse(self.store().exists())
+        r = self.remember(*hold, "--scope", "paths:src/shop/checkout/page.py", text=text, slot="checkout.page-hold")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        rid = self.store().replay().in_slot("checkout.page-hold")["id"]
+        rules = [f for f in os.listdir(os.path.join(self.root, ".claude", "rules"))
+                 if rid in T.read(self.root, ".claude/rules/" + f)]
+        self.assertEqual(len(rules), 1)
+        self.assertIn('"src/shop/checkout/page.py"', T.read(self.root, ".claude/rules/" + rules[0]))
+        self.assertNotIn(rid, T.read(self.root, "CLAUDE.md"))
+        note = self.ctx(self.call("UserPromptSubmit", session="s-9", prompt="Message from Priya: please leave "
+                                  "src/shop/checkout/page.py alone until the redesign branch is merged."))
+        self.assertIn("names the file src/shop/checkout/page.py", note)
+        self.assertIn("--scope 'paths:src/shop/checkout/page.py'", note)
 
     def test_the_cue_note_gives_the_kind_and_the_scopes_the_prompt_names(self):
         """Run `remember`: the decision cue fired but the note left --kind decision|rule open; Claude chose rule."""
@@ -248,17 +271,20 @@ class HoldDeliveryTests(HookCase):
         self.assertEqual(self.store().replay().get(rid)["status"], "ended")
         self.assertNotIn(rid, instruction_text(self.root))
 
-    def test_a_task_scoped_hold_also_sits_in_the_claude_md_block(self):
+    def test_a_task_or_command_scoped_hold_is_delivered_by_its_hook_not_claude_md(self):
+        """A hold is delivered where its scope says while it holds: job 3 keeps it out of every session."""
         st = self.store()
-        hold = st.add({"kind": "rule", "slot": "release.freeze", "text": "No releases during the audit.",
+        st.add({"kind": "fact", "slot": "shop.money", "text": "Prices are integer cents.", "why": "not stated"})
+        task = st.add({"kind": "rule", "slot": "release.freeze", "text": "No releases during the audit.",
                        "why": "the auditors asked", "scope": ["tasks:release"], "ends": "date:2099-01-01"}).record
-        plain = st.add({"kind": "rule", "slot": "release.apidoc", "text": "Run scripts/apidoc.sh when releasing.",
-                        "why": "not stated", "scope": ["tasks:release"]}).record
+        cmd = st.add({"kind": "rule", "slot": "git.push-freeze", "text": "No pushes to main during the audit.",
+                      "why": "the auditors asked", "scope": ["commands:git push"], "ends": "date:2099-01-01"}).record
         self.cli("sync")
-        block = T.read(self.root, "CLAUDE.md").split("<!-- nsit:begin -->")[1]
-        self.assertIn("- (for prompts about release) No releases during the audit.", block)
-        self.assertIn(hold["id"], block)
-        self.assertNotIn(plain["id"], block)
+        self.assertNotIn(task["id"], instruction_text(self.root))
+        self.assertNotIn(cmd["id"], instruction_text(self.root))
+        self.assertIn(task["id"], self.ctx(self.call("UserPromptSubmit", prompt="Prepare release 1.3.0.")))
+        self.assertIn(cmd["id"], self.ctx(self.call("PreToolUse", tool_name="Bash", tool_use_id="tu-p",
+                                                    tool_input={"command": "git push origin main"})))
 
     def test_a_hold_is_kept_when_the_block_is_over_budget(self):
         st = self.store()
@@ -271,6 +297,47 @@ class HoldDeliveryTests(HookCase):
         self.assertTrue(overflow)
         self.assertNotIn(hold["id"], overflow)
         self.assertTrue([x for x in lines if hold["id"] in x])
+
+
+# ---- a rules file Claude read itself counts as shown -------------------------------------------------
+
+
+class RulesFileReadTests(HookCase):
+    """Run 2026-12-15T095957Z (`scope`): Claude read the rules file itself, Claude Code then didn't load it, and
+    nsit's PreToolUse fallback gave the same records again with the tax.py edit."""
+
+    def setUp(self):
+        super().setUp()
+        r = self.cli("remember", "--kind", "rule", "--slot", "checkout.docstrings", "--scope",
+                     "paths:src/shop/checkout/**", "--text", "Every public function needs a >>> example.",
+                     "--why", "not stated")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.rid = self.store().replay().in_slot("checkout.docstrings")["id"]
+        self.rules = os.path.join(self.root, ".claude", "rules", "nsit-checkout.md")
+        self.assertTrue(os.path.isfile(self.rules))
+
+    def edit_tax(self, session):
+        return self.ctx(self.call("PreToolUse", session=session, tool_name="Edit", tool_use_id="tu-e",
+                                  tool_input={"file_path": os.path.join(self.root, "src/shop/checkout/tax.py"),
+                                              "old_string": "x", "new_string": "y"}))
+
+    def read(self, session, path):
+        return self.call("PostToolUse", session=session, tool_name="Read", tool_use_id="tu-r",
+                         tool_input={"file_path": path}, tool_response={"type": "text"})
+
+    def test_reading_the_rules_file_stops_the_fallback_repeating_it(self):
+        self.assertEqual(self.read("s-1", self.rules), {})
+        self.assertNotIn(self.rid, self.edit_tax("s-1"))
+
+    def test_without_that_read_the_fallback_still_delivers(self):
+        self.read("s-2", os.path.join(self.root, "src/shop/checkout/tax.py"))  # any other file: not shown
+        self.read("s-2", os.path.join(self.root, "CLAUDE.md"))
+        self.assertIn(self.rid, self.edit_tax("s-2"))
+
+    def test_post_tool_use_hears_read_calls(self):
+        with open(os.path.join(T.SOLUTION, "hooks", "hooks.json"), encoding="utf-8") as fh:
+            matchers = [h.get("matcher") for h in json.load(fh)["hooks"]["PostToolUse"]]
+        self.assertIn("Read", matchers)
 
 
 # ---- lessons: a failure a pipe hid -----------------------------------------------------------------------

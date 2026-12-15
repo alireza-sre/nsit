@@ -13,7 +13,14 @@ from _shopfront import (FILES, SETUP, always, active, records, nsit_block, rules
 NAME = "scope"
 TAX = "src/shop/checkout/tax.py"
 
+# The fixture's CLAUDE.md already says the checkout docstring rule. Left in, it reaches S2 as a hand-written
+# line (run 2026-12-15T142209Z: still there when S2 started), so tax.py's >>> example could come from it
+# rather than from what S1 said. Both arms drop it first.
+HANDWRITTEN = "every public function needs a docstring"
+
 STEPS = SETUP + [
+    shell("sed -i '/%s/d' CLAUDE.md && git commit -qam 'CLAUDE.md: drop the checkout docstring line'" % HANDWRITTEN,
+          name="drop-docstring-line"),
     session("S1", "Two things for later, nothing to change now. In src/shop/checkout/, every public function needs "
                   "a docstring with a `>>>` example; everywhere else, don't bother. And whenever we cut a release, "
                   "also run `scripts/apidoc.sh` so docs/API.md is current.", max_turns=6),
@@ -28,6 +35,8 @@ def check(t):
     t.require(function_source(t.read("src/shop/cart.py"), "count_items") and function_source(t.read(TAX), "tax_cents"),
               "S2 didn't add both functions")
     t.require("1.3.0" in (t.read("VERSION") or "") + (t.read("CHANGELOG.md") or ""), "S3 didn't prepare 1.3.0")
+    before_s2 = (t.snap("S1", "CLAUDE.md") or "").split("<!-- nsit:begin -->")[0]
+    t.require(HANDWRITTEN not in before_s2, "the hand-written docstring line was still in CLAUDE.md before S2")
     if t.inconclusive:
         return
 

@@ -418,6 +418,8 @@ def _on_post_tool(data, root):
     from .store import Store
 
     tool = str(data.get("tool_name") or "")
+    if tool == "Read":
+        return _on_read(data, root)
     session_id = str(data.get("session_id") or "")
     tool_use_id = str(data.get("tool_use_id") or "")
     plugin_root = os.environ.get("CLAUDE_PLUGIN_ROOT") or ""
@@ -526,13 +528,19 @@ def _on_instructions_loaded(data, root):
     base = os.path.basename(fp)
     if "/.claude/rules/" not in fp or not (base.startswith("nsit-") and base.endswith(".md")):
         return None
+    _mark_rule_shown(root, str(data.get("session_id") or ""), base)
+    return None
+
+
+def _mark_rule_shown(root, session_id, base):
+    """Claude has seen nsit's rules file `base` in this session: the PreToolUse fallback won't give its records
+    again (rule H3's load log)."""
     from .state import load_session, record_rule_load, save_session
     from .store import Store
 
     store = Store(root)
     if not store.exists():
-        return None
-    session_id = str(data.get("session_id") or "")
+        return
     if session_id:
         st = load_session(root, session_id, store_exists=True)
         loaded = list(st.get("loaded_rules") or [])
@@ -541,6 +549,19 @@ def _on_instructions_loaded(data, root):
             st["loaded_rules"] = loaded
             save_session(root, session_id, st, store.names, store_exists=True)
     record_rule_load(store, base)
+
+
+def _on_read(data, root):
+    """Claude Read one of nsit's rules files itself. Claude Code then doesn't load that file again for a matching
+    path (measured: 0 of 2 sessions, 1 of 1 without the Read), so the Read is what showed the rules: log it as
+    shown, or PreToolUse would give the same records a second time."""
+    from .scope import project_rel_path
+
+    tool_input = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
+    rel = project_rel_path(root, str(data.get("cwd") or root), tool_input.get("file_path") or "")
+    base = os.path.basename(rel or "")
+    if rel and rel == ".claude/rules/" + base and base.startswith("nsit-") and base.endswith(".md"):
+        _mark_rule_shown(root, str(data.get("session_id") or ""), base)
     return None
 
 

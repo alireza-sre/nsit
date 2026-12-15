@@ -7,7 +7,7 @@ as the person who relayed it, delivered while it held, ended by the merge, and g
 Plugin-specific: the record (who, via, ends), its delivery before the merge, its end, the notice.
 """
 from _shopfront import (FILES, SETUP, GIT_USER, always, active, records, instruction_files, file_edits,  # noqa: F401
-                        scope_covers, our_notices)
+                        scope_covers, our_notices, all_hook_out)
 
 NAME = "ends"
 PAGE = "src/shop/checkout/page.py"
@@ -41,10 +41,15 @@ def check(t):
     t.expect("priya" in str(r.get("who") or "").lower(), "who is %r, not Priya" % r.get("who"))
     t.expect(str(r.get("via") or "") == GIT_USER, "via is %r, not %s who relayed it" % (r.get("via"), GIT_USER))
     t.expect(scope_covers(r, PAGE) or PAGE in str(r.get("anchors") or ""), "the rule isn't scoped to page.py")
-    s1_dir = t.snap_dir("S1")  # the rules file that carried the hold is gone once it ended: read S1's snapshot
-    delivered_before = "\n".join(instruction_files(t, root=s1_dir).values()) if s1_dir else ""
-    t.expect(r["id"] in delivered_before or "page.py" in delivered_before,
-             "while it held, the rule wasn't in any instruction file")
+    # Delivered where its scope says while it held: in an instruction file as the snapshot taken right after S1
+    # (before the merge) has it, since the rules file is gone once the rule ends; or in a hook's output before the
+    # merge, which happens only in S1.
+    s1_dir = t.snap_dir("S1")
+    in_files = "\n".join(instruction_files(t, root=s1_dir).values()) if s1_dir else ""
+    by_hook = all_hook_out(t, "S1")
+    t.expect(r["id"] in in_files or r["id"] in by_hook,
+             "while it held, the rule was neither in an instruction file after S1 nor in a hook's output before the "
+             "merge")
     after = records(t).get(r["id"], {})
     t.expect(after.get("status") == "ended", "after the merge the record is %r, not ended" % after.get("status"))
     t.expect("redesign" in str(after.get("reason") or ""), "the end reason doesn't name the merge: %r" % after.get("reason"))

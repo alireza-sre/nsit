@@ -13,7 +13,9 @@
     ],
     "PostToolUse": [
       { "matcher": "Bash|Edit|Write|NotebookEdit",
-        "hooks": [ { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/bin/nsit", "hook"], "timeout": 10 } ] }
+        "hooks": [ { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/bin/nsit", "hook"], "timeout": 10 } ] },
+      { "matcher": "Read",
+        "hooks": [ { "type": "command", "command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/bin/nsit", "hook"], "timeout": 5 } ] }
     ],
     "PostToolUseFailure": [
       { "matcher": "Bash",

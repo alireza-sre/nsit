@@ -106,6 +106,17 @@ def named_folders(text, root=None):
     return out
 
 
+def named_files(text, root=None):
+    """Project files a rule's text names, such as `src/shop/checkout/page.py` (only paths that are files)."""
+    out = []
+    for m in _PATH_TOKEN.finditer(str(text or "")):
+        tok = m.group(1).rstrip(".,")
+        clean = tok[2:] if tok.startswith("./") else tok
+        if "/" in clean and root and os.path.isfile(os.path.join(root, clean)) and clean not in out:
+            out.append(clean)
+    return out
+
+
 def named_tasks(text):
     """Tasks a rule is tied to by its words, such as `release` in "whenever we cut a release"."""
     out = []
@@ -127,9 +138,12 @@ def named_commands(text):
     return out
 
 
-def scope_hints(text, root=None):
-    """`--scope` values a rule's words point to, such as `paths:src/shop/checkout/**` or `tasks:release`."""
+def scope_hints(text, root=None, hold=False):
+    """`--scope` values a rule's words point to, such as `paths:src/shop/checkout/**` or `tasks:release`. A hold
+    (a rule with an end condition) on a file is scoped to that file: `paths:src/shop/checkout/page.py`."""
     hints = ["paths:%s**" % f for f in named_folders(text, root)]
+    if hold:
+        hints += ["paths:" + f for f in named_files(text, root)]
     hints += ["tasks:" + w for w in named_tasks(text)]
     hints += ["commands:" + c for c in named_commands(text)]
     return hints
@@ -138,7 +152,7 @@ def scope_hints(text, root=None):
 def _hint_label(hint):
     kind, _, value = hint.partition(":")
     if kind == "paths":
-        return "the folder " + value[:-2]
+        return "the folder " + value[:-2] if value.endswith("/**") else "the file " + value
     return ("the task " if kind == "tasks" else "the command ") + value
 
 
@@ -245,10 +259,10 @@ def cue_note(cue_kind, plugin_root="", session_id="", active_records=(), overlap
         "release\") --scope 'tasks:<word>', a command --scope 'commands:<cmd>'; --scope global only when it "
         "applies everywhere. nsit refuses an unscoped rule whose text names a folder or a task.\n"
         "Add only what applies: --ends 'merged:<branch>' | 'tag:<glob>' | 'date:YYYY-MM-DD' | 'gone:<path>' | "
-        "'exists:<path>' (a hold on a file also gets --anchor '<path>'); --who '<name>' when relayed. Other "
-        "options: the nsit:remember skill." % (cue_kind, cmd, sess_arg, kind, kind_help)
+        "'exists:<path>' (a hold on a file gets --scope 'paths:<file>' and --anchor '<file>'); --who '<name>' when "
+        "relayed. Other options: the nsit:remember skill." % (cue_kind, cmd, sess_arg, kind, kind_help)
     )
-    hints = scope_hints(typed_text, root) if typed_text else []
+    hints = scope_hints(typed_text, root, hold=bool(re.search(r"\buntil\b", typed_text, re.I))) if typed_text else []
     if hints:
         core += "\nThis prompt names %s: a rule that applies only there gets %s." % (
             ", ".join(_hint_label(h) for h in hints[:4]), " or ".join("--scope '%s'" % h for h in hints[:4]))

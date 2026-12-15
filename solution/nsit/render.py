@@ -68,10 +68,6 @@ def _f(rec, key):
 def record_line(rec, rep, names=()):
     """`- Use pnpm, not npm. Why: CI caches pnpm. (Alex, 2026-12-01, until merged:ci-rework) [r3f9a1c]`"""
     parts = ["-", _sentence(_f(rec, "text")), "Why:", _sentence(_f(rec, "why"))]
-    if not R.is_global(rec) and not R.scopes(rec, "paths"):
-        note = _scope_note(rec)
-        if note:
-            parts.insert(1, note)
     target = rep.get(rec.get("overrides") or "")
     if target is not None and target.get("status") == "active":
         parts.append("In %s this replaces %s." % (_globs(rec) or "its scope", target["id"]))
@@ -95,31 +91,12 @@ def has_end(rec):
 
 
 def _order(recs, rep):
-    """Guarded records first, then holds (records with an end condition), then the newest. A hold must reach
-    Claude while it holds, so the budget leaves out other records before it."""
+    """Guarded records first, then holds (records with an end condition), then the newest. A hold is delivered
+    where its scope says while it holds, so a full block or rules file leaves out other records before it."""
     recs = sorted(recs, key=lambda r: r["id"])
     recs.sort(key=lambda r: (rep.at.get(r["id"], ""), rep.seq.get(r["id"], 0)), reverse=True)
     recs.sort(key=lambda r: 0 if r.get("guard") else 1 if has_end(r) else 2)
     return recs
-
-
-def in_block(rec):
-    """Records the CLAUDE.md block carries: global ones, and holds scoped only to tasks or commands. A hook
-    gives those at a matching prompt or command, but a hold must also sit in an instruction file while it
-    holds; a folder's hold sits in that folder's rules file."""
-    if R.is_global(rec):
-        return True
-    return has_end(rec) and not R.scopes(rec, "paths")
-
-
-def _scope_note(rec):
-    """Where a non-global record in the block applies: `(for prompts about release)`."""
-    out = []
-    for kind, label in (("tasks", "prompts about "), ("commands", "commands ")):
-        vals = [v for group in R.scopes(rec, kind) for v in group]
-        if vals:
-            out.append(label + ", ".join(vals))
-    return "(for %s)" % "; ".join(out) if out else ""
 
 
 def _note(n):
@@ -148,7 +125,7 @@ def fit(header, items, max_lines=HARD_LINES, max_chars=HARD_CHARS):
 
 def render_block(rep, names=()):
     """The lines between the CLAUDE.md markers (empty when no global record is active), and the overflow."""
-    recs = _order([r for r in rep.active() if in_block(r)], rep)
+    recs = _order([r for r in rep.active() if R.is_global(r)], rep)
     if not recs:
         return [], []
     return fit([HEADING, ""], [(r["id"], record_line(r, rep, names)) for r in recs])

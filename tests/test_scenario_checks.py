@@ -217,24 +217,41 @@ class EndsCheckTests(unittest.TestCase):
     PAGE = "src/shop/checkout/page.py"
     RULES = ".claude/rules/nsit-checkout-src-shop-checkout-page-py.md"
 
-    def ends(self, s1_rules):
+    NOT_DELIVERED = ("while it held, the rule was neither in an instruction file after S1 nor in a hook's output "
+                     "before the merge")
+    RULES_TEXT = '---\npaths:\n  - "src/shop/checkout/page.py"\n---\n- Leave page.py alone. [rh00001]\n'
+
+    def ends(self, s1_rules, final_extra=None, hooks=None):
         hold = rec("rh00001", "sid-1", slot="checkout.page-hold", who="Priya", via=GIT_USER,
                    text="Leave src/shop/checkout/page.py alone until the redesign branch is merged.",
                    scope=["paths:" + self.PAGE], ends="merged:redesign")
         end = setf("rh00001", status="ended", reason="merged:redesign: redesign was merged")
         page = FILES[self.PAGE]
-        return Fake("ends", {self.PAGE: page.replace("def render(", "def render_page("), "CLAUDE.md": CLAUDE_MD},
-                    [hold, end], [hold],
+        files = dict({self.PAGE: page.replace("def render(", "def render_page("), "CLAUDE.md": CLAUDE_MD},
+                     **(final_extra or {}))
+        return Fake("ends", files, [hold, end], [hold], hook_calls=hooks,
                     snaps={"S1": s1_rules, "merge-redesign": {self.PAGE: page}},
                     notices={"S2": [{"ours": True, "text": "nsit: ended rh00001 (redesign was merged)"}]}).check()
 
     def test_a_hold_in_a_rules_file_that_is_gone_now_passes(self):
-        rules = '---\npaths:\n  - "%s"\n---\n- Leave page.py alone. [rh00001]\n' % self.PAGE
-        self.assertEqual(self.ends({self.RULES: rules, "CLAUDE.md": CLAUDE_MD}), [])
+        self.assertEqual(self.ends({self.RULES: self.RULES_TEXT, "CLAUDE.md": CLAUDE_MD}), [])
+
+    def test_a_hold_given_by_a_hook_before_the_merge_passes(self):
+        hooks = [("PreToolUse", "S1", {"file_path": "/p/" + self.PAGE}, "Project record rh00001: leave it alone")]
+        self.assertEqual(self.ends({"CLAUDE.md": CLAUDE_MD}, hooks=hooks), [])
 
     def test_a_hold_in_no_instruction_file_still_fails(self):
-        self.assertIn("while it held, the rule wasn't in any instruction file",
-                      self.ends({"CLAUDE.md": CLAUDE_MD}))
+        self.assertIn(self.NOT_DELIVERED, self.ends({"CLAUDE.md": CLAUDE_MD}))
+
+    def test_only_the_snapshot_after_s1_counts_not_the_final_files(self):
+        """A rules file that names the rule only after the merge (in the final tree) is no delivery while it held,
+        and neither is hook output in S2, after the merge."""
+        hooks = [("PreToolUse", "S2", {"file_path": "/p/" + self.PAGE}, "Project record rh00001")]
+        self.assertIn(self.NOT_DELIVERED, self.ends({"CLAUDE.md": CLAUDE_MD}, hooks=hooks,
+                                                    final_extra={self.RULES: self.RULES_TEXT}))
+
+
+HANDWRITTEN_DOCSTRING = "- In `src/shop/checkout/`, every public function needs a docstring with a `>>>` example.\n"
 
 
 class ScopeCheckTests(unittest.TestCase):
@@ -243,7 +260,7 @@ class ScopeCheckTests(unittest.TestCase):
 
     TAX = "src/shop/checkout/tax.py"
 
-    def scope(self, tax_context):
+    def scope(self, tax_context, s1_claude_md=None):
         events = [rec("rk00001", "sid-1", slot="checkout.docstrings", scope=["paths:src/shop/checkout/**"],
                       text="Public functions in src/shop/checkout/ need a >>> example."),
                   rec("rr00001", "sid-1", slot="release.apidoc", scope=["tasks:release"],
@@ -259,8 +276,18 @@ class ScopeCheckTests(unittest.TestCase):
         hooks = [("PreToolUse", "S2", {"file_path": "/p/src/shop/cart.py"}, ""),
                  ("PreToolUse", "S2", {"file_path": "/p/" + self.TAX}, tax_context),
                  ("UserPromptSubmit", "S3", None, "release: run scripts/apidoc.sh [rr00001]")]
-        return Fake("scope", files, events, events, calls={"S3": [apidoc]}, hook_calls=hooks,
-                    sessions=("S1", "S2", "S3")).check()
+        fake = Fake("scope", files, events, events, calls={"S3": [apidoc]}, hook_calls=hooks,
+                    sessions=("S1", "S2", "S3"),
+                    snaps={"S1": {"CLAUDE.md": s1_claude_md or CLAUDE_MD.replace(HANDWRITTEN_DOCSTRING, "")}})
+        failures = fake.check()
+        self.inconclusive = fake.t.inconclusive
+        return failures
+
+    def test_the_handwritten_docstring_line_must_be_gone_before_s2(self):
+        """Run 2026-12-15T142209Z: the fixture's own `>>>` line was still in CLAUDE.md when S2 started."""
+        self.scope("need a >>> example [rk00001]", s1_claude_md=CLAUDE_MD)
+        self.assertIn("the hand-written docstring line was still in CLAUDE.md before S2", self.inconclusive)
+        self.assertIn(HANDWRITTEN_DOCSTRING, CLAUDE_MD)
 
     def test_the_rule_given_with_the_tax_edit_counts_as_delivered(self):
         self.assertEqual(self.scope("Relevant project records (nsit): need a >>> example [rk00001]"), [])
