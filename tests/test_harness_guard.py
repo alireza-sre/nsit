@@ -144,5 +144,49 @@ class TranscriptCleanup(unittest.TestCase):
         self.assertTrue(os.path.isdir(d))
 
 
+class FailingTryKeepsEverything(unittest.TestCase):
+    """A try that doesn't pass keeps its project and Claude Code's session folder, and every shell step's full
+    output; a passing try is cleaned up as before. No model call: the scenario has only a shell step."""
+
+    setUp = TranscriptCleanup.setUp
+
+    def _try(self, passes):
+        out = tempfile.mkdtemp(dir="/tmp")
+        self.addCleanup(shutil.rmtree, out, True)
+        check = (lambda t: None) if passes else (lambda t: t.expect(False, "boom"))
+        mod = types.SimpleNamespace(NAME="keep", check=check,
+                                    STEPS=[run.shell("seq 1 5000; echo oops >&2", name="long")])
+        t = run.Try(mod, "plugin", 1, out, opts=types.SimpleNamespace(keep_projects=False))
+        t._global_checks = lambda: None
+        real_build = t._build_project
+
+        def build():  # a session folder, as Claude Code would have left one
+            real_build()
+            d = claudelib.transcript_dir(t.project)
+            os.makedirs(d)
+            with open(os.path.join(d, "s.jsonl"), "w") as fh:
+                fh.write("{}\n")
+
+        t._build_project = build
+        return t.run(), out, t.project
+
+    def test_a_failing_try_keeps_project_sessions_and_full_shell_output(self):
+        res, out, project = self._try(passes=False)
+        self.assertEqual((res["outcome"], res["kept"]), ("fail", ["project", "claude-sessions"]))
+        self.assertTrue(os.path.isfile(os.path.join(out, "claude-sessions", "s.jsonl")))
+        self.assertTrue(os.path.isdir(os.path.join(out, "project")))
+        shell = open(os.path.join(out, "long.shell.txt")).read()
+        self.assertIn("\n1\n2\n", shell)
+        self.assertIn("5000", shell)
+        self.assertIn("oops", shell)
+        self.assertFalse(os.path.exists(project), "the /tmp project is still cleaned up")
+
+    def test_a_passing_try_keeps_no_copy(self):
+        res, out, _project = self._try(passes=True)
+        self.assertNotIn("kept", res)
+        self.assertFalse(os.path.exists(os.path.join(out, "project")))
+        self.assertFalse(os.path.exists(os.path.join(out, "claude-sessions")))
+
+
 if __name__ == "__main__":
     unittest.main()

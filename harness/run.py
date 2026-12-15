@@ -39,12 +39,13 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from claudelib import (REPO, PLUGIN, RUN_PREFIX, Stream, check_cwd, claude_cmd, clean_env,  # noqa: E402
-                       remove_run_transcripts, run_claude, transcript_path)
+                       remove_run_transcripts, run_claude, transcript_dir, transcript_path)
 
 RUNS = os.path.join(REPO, "harness", "runs")
 SCENARIOS = os.path.join(REPO, "harness", "scenarios")
@@ -202,10 +203,12 @@ class Try:
             self.inconclusive.append(str(exc))
         except Exception as exc:  # a bug in the runner or the scenario: never a pass
             self.inconclusive.append("runner error: %s: %s" % (type(exc).__name__, exc))
+            self._keep_text("runner-error.txt", traceback.format_exc())
         try:
             self._global_checks()
         except Exception as exc:
             self.inconclusive.append("runner error in global checks: %s: %s" % (type(exc).__name__, exc))
+            self._keep_text("runner-error.txt", traceback.format_exc())
         outcome = "inconclusive" if self.inconclusive else ("fail" if self.failures else "pass")
         result = {
             "scenario": self.scenario.NAME, "arm": self.arm, "try": self.n, "outcome": outcome,
@@ -215,6 +218,8 @@ class Try:
             "sessions": {k: v.summary() for k, v in self.sessions.items()},
             "hook_calls": self.hook_calls(),
         }
+        if outcome != "pass":
+            result["kept"] = self._keep_failing_try()
         if self.project and not self.opts.keep_projects and _outside_repo(self.project):
             # Transcripts are copied after each session; resumes need the originals until the try ends.
             removed = remove_run_transcripts(self.project)
@@ -224,6 +229,24 @@ class Try:
         with open(os.path.join(self.out, "result.json"), "w", encoding="utf-8") as fh:
             json.dump(result, fh, indent=2)
         return result
+
+    def _keep_text(self, name, text):
+        with open(os.path.join(self.out, name), "a", encoding="utf-8") as fh:
+            fh.write(text)
+
+    def _keep_failing_try(self):
+        """A try that didn't pass keeps everything needed to see why, whatever --keep-projects says: the
+        project as the checks saw it, and Claude Code's own folder for its sessions (transcripts, subagents,
+        tool results). The snapshots, streams and hook log are kept for every try already."""
+        kept = []
+        if self.project and os.path.isdir(self.project):
+            shutil.copytree(self.project, os.path.join(self.out, "project"), symlinks=True, dirs_exist_ok=True)
+            kept.append("project")
+            tdir = transcript_dir(self.project)
+            if os.path.isdir(tdir):
+                shutil.copytree(tdir, os.path.join(self.out, "claude-sessions"), dirs_exist_ok=True)
+                kept.append("claude-sessions")
+        return kept
 
     def _build_project(self):
         self.project = tempfile.mkdtemp(prefix="%s%s-" % (RUN_PREFIX, self.scenario.NAME), dir="/tmp")
@@ -327,6 +350,8 @@ class Try:
             raise Inconclusive("%s: shell step timed out" % name)
         self.steps.append({"step": name, "kind": "shell", "cmd": step["cmd"], "exit": r.returncode,
                            "stdout": r.stdout[-2000:], "stderr": r.stderr[-2000:]})
+        self._keep_text("%s.shell.txt" % name, "$ %s\n--- exit %d\n--- stdout\n%s\n--- stderr\n%s\n" % (
+            step["cmd"], r.returncode, r.stdout, r.stderr))  # in full; result.json keeps the last 2,000 characters
         if r.returncode:
             raise Inconclusive("%s: shell step exited %d: %s" % (name, r.returncode,
                                                                 (r.stderr or r.stdout).strip()[:200]))
