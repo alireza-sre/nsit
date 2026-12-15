@@ -609,46 +609,58 @@ def find_handwritten_path_guards(root):
     span = _managed_span(text)
     if span:
         text = text.replace(span, "")
+    return [c for c in (parse_prohibition(line, root, rel_file) for line in text.splitlines()) if c]
 
-    found = []
-    for raw_line in text.splitlines():
-        m = _HANDWRITTEN_PROHIBITION.match(raw_line)
-        if not m:
+
+def parse_prohibition(raw_line, root, rel_file="CLAUDE.md"):
+    """A hand-written "- Never edit files in `generated/` by hand; …" line as a path-guard candidate
+    ({slot, text, why, path, location}), or None when the line forbids no edit of a path."""
+    m = _HANDWRITTEN_PROHIBITION.match(str(raw_line or ""))
+    if not m:
+        return None
+    body = R.one_line(m.group("text"))
+    # Only look for the forbidden target in the prohibition clause (before `;` or `instead`).
+    clause = re.split(r"[;:]|\binstead\b", body, maxsplit=1, flags=re.I)[0]
+    target_glob = None
+    area_name = None
+    for pm in _PATH_TOKEN.finditer(clause):
+        cand = (pm.group(1) or pm.group(2) or "").strip()
+        if not cand or cand.startswith(("-", "/", "~", "..")) or "." not in cand and "/" not in cand:
             continue
-        body = R.one_line(m.group("text"))
-        # Only look for the forbidden target in the prohibition clause (before `;` or `instead`).
-        clause = re.split(r"[;:]|\binstead\b", body, maxsplit=1, flags=re.I)[0]
-        target_glob = None
-        area_name = None
-        for pm in _PATH_TOKEN.finditer(clause):
-            cand = (pm.group(1) or pm.group(2) or "").strip()
-            if not cand or cand.startswith(("-", "/", "~", "..")) or "." not in cand and "/" not in cand:
-                continue
-            clean = cand[2:] if cand.startswith("./") else cand
-            if clean.endswith("/"):
-                target_glob = clean + "**"
-            elif not any(ch in clean for ch in "*?[") and os.path.isdir(os.path.join(root, clean)):
-                target_glob = clean.rstrip("/") + "/**"
-            else:
-                target_glob = clean
-            first_seg = clean.strip("/").split("/", 1)[0]
-            area_name = _slug_part(os.path.splitext(first_seg)[0])
-            break
-        if not target_glob:
-            continue
-        why = "stated in " + rel_file
-        if ";" in body:
-            after = R.one_line(body.split(";", 1)[1]).rstrip(".")
-            if after:
-                why = after
-        found.append({
-            "slot": "%s.no-hand-edit" % (area_name or "files"),
-            "text": body[:R.TEXT_MAX],
-            "why": why[:R.WHY_MAX],
-            "path": target_glob,
-            "location": "%s:%s" % (rel_file, raw_line.strip()[:300]),
-        })
-    return found
+        clean = cand[2:] if cand.startswith("./") else cand
+        if clean.endswith("/"):
+            target_glob = clean + "**"
+        elif not any(ch in clean for ch in "*?[") and os.path.isdir(os.path.join(root, clean)):
+            target_glob = clean.rstrip("/") + "/**"
+        else:
+            target_glob = clean
+        first_seg = clean.strip("/").split("/", 1)[0]
+        area_name = _slug_part(os.path.splitext(first_seg)[0])
+        break
+    if not target_glob:
+        return None
+    why = "stated in " + rel_file
+    if ";" in body:
+        after = R.one_line(body.split(";", 1)[1]).rstrip(".")
+        if after:
+            why = after
+    return {
+        "slot": "%s.no-hand-edit" % (area_name or "files"),
+        "text": body[:R.TEXT_MAX],
+        "why": why[:R.WHY_MAX],
+        "path": target_glob,
+        "location": "%s:%s" % (rel_file, str(raw_line).strip()[:300]),
+    }
+
+
+def adopted_guard(raw_line, root, breaks=0):
+    """The guard an adopted hand-written line carries: a "never edit <path>" line is enforced from the day nsit
+    keeps it, starting at `remind` (or `bump` after a break), the way the escalation ladder would have it."""
+    cand = parse_prohibition(raw_line, root)
+    if cand is None:
+        return None
+    return {"tool": "Edit|Write|NotebookEdit", "path": cand["path"], "level": "bump" if breaks else "remind",
+            "breaks": int(breaks)}
 
 
 # ---- Guard matching, responses & break escalation ----------------------------------------------------
@@ -869,12 +881,7 @@ def record_guard_break(tool_use_id, session_id, store, st):
             "why": cand["why"],
             "origin": "adopted",
             "location": cand["location"],
-            "guard": {
-                "tool": "Edit|Write|NotebookEdit",
-                "path": cand["path"],
-                "level": "bump",
-                "breaks": 1,
-            },
+            "guard": {"tool": "Edit|Write|NotebookEdit", "path": cand["path"], "level": "bump", "breaks": 1},
         }, session=session_id)
         regenerate(store)
         return True

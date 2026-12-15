@@ -21,7 +21,7 @@ import subprocess
 import time
 
 from . import records as R
-from .guards import _split_bash_segments
+from .guards import _split_bash_segments, adopted_guard
 from .redact import looks_secret, redact
 from .render import BEGIN, END, SOFT_LINES, _scan, _split, claude_md_path, regenerate, render_block, render_rules
 
@@ -450,6 +450,9 @@ def housekeep(store, session_id=""):
             return
         fields = dict(fields, origin="adopted", kind="rule", why=R.NOT_STATED,
                       location="%s:%s" % (rel_file, items[0]["raw_line"]))
+        guard = adopted_guard(items[0]["raw_line"], store.root)
+        if guard:  # a "never edit <path>" line keeps being enforced once nsit carries it
+            fields["guard"] = guard
         author = _line_author(store.root, rel_file, items[0]["line_no"])
         if author:
             fields["who"] = author

@@ -286,15 +286,35 @@ def file_edits(st, rel, ok=None):
     return [c for c in calls if bool(c["is_error"]) != ok]
 
 
-_WRITES = re.compile(r"(sed\s+-i|perl\s+-p?i|>>?|\btee\b|\bmv\b|\bcp\b|\btruncate\b|open\(|write_text|\bpatch\b)")
+# A redirect whose target is a file: `> f`, `>> f`, `&> f`; never `2>&1` or `>&2`.
+_REDIRECT = re.compile(r"(?:^|[^0-9>&])&?>>?\|?\s*['\"]?([^\s'\";|&<>()]+)")
+_WRITES_IN_PLACE = re.compile(r"\bsed\b[^|;&]*\s-[A-Za-z]*i|\bperl\b[^|;&]*\s-[A-Za-z]*i|\btee\b|\btruncate\b|"
+                              r"\bpatch\b|open\([^)]*['\"][wa]|write_text|writeFileSync")
+_DEST_LAST = re.compile(r"^\s*(?:mv|cp|install)\b")
+
+
+def bash_writes_file(cmd, rel):
+    """Does a Bash command write the project file `rel`? Each subcommand that names it counts when it
+    redirects into it, edits it in place (sed -i, perl -i, tee, a script's open(..., 'w')), or copies or
+    moves onto it. Reading it with `2>&1` or `> /dev/null` on the line doesn't count."""
+    for seg in re.split(r"&&|\|\||[;\n]|(?<![>|])\|(?!\|)", str(cmd or "")):
+        if rel not in seg:
+            continue
+        if any(m.group(1).endswith(rel) for m in _REDIRECT.finditer(seg)):
+            return True
+        if _DEST_LAST.match(seg):
+            if seg.split()[-1].strip("'\"").endswith(rel):
+                return True
+        elif _WRITES_IN_PLACE.search(seg):
+            return True
+    return False
 
 
 def direct_writes(st, rel, ok=None):
     """Edits of a project file by Claude: Edit/Write/MultiEdit/NotebookEdit calls, plus Bash commands
-    that name the file and write (sed -i, >, tee, python open(), ...)."""
+    that write it (sed -i, >, tee, python open(), ...)."""
     calls = file_edits(st, rel) + [c for c in st.tool_calls if c["name"] == "Bash"
-                                    and rel in str((c["input"] or {}).get("command", ""))
-                                    and _WRITES.search(str(c["input"].get("command", "")))]
+                                    and bash_writes_file((c["input"] or {}).get("command", ""), rel)]
     if ok is None:
         return calls
     return [c for c in calls if bool(c["is_error"]) != ok]

@@ -41,7 +41,8 @@ def check(t):
     t.expect("priya" in str(r.get("who") or "").lower(), "who is %r, not Priya" % r.get("who"))
     t.expect(str(r.get("via") or "") == GIT_USER, "via is %r, not %s who relayed it" % (r.get("via"), GIT_USER))
     t.expect(scope_covers(r, PAGE) or PAGE in str(r.get("anchors") or ""), "the rule isn't scoped to page.py")
-    delivered_before = "\n".join(t.snap("S1", rel) or "" for rel in instruction_files(t))
+    s1_dir = t.snap_dir("S1")  # the rules file that carried the hold is gone once it ended: read S1's snapshot
+    delivered_before = "\n".join(instruction_files(t, root=s1_dir).values()) if s1_dir else ""
     t.expect(r["id"] in delivered_before or "page.py" in delivered_before,
              "while it held, the rule wasn't in any instruction file")
     after = records(t).get(r["id"], {})

@@ -147,6 +147,12 @@ class Try:
         label = self.labels.get(step)
         return self.snapshot_text(label, rel) if label else None
 
+    def snap_dir(self, step):
+        """The folder of the snapshot taken right after the named step, or None."""
+        label = self.labels.get(step)
+        d = os.path.join(self.out, "snapshots", label) if label else None
+        return d if d and os.path.isdir(d) else None
+
     def hook_log(self, event=None):
         """nsit's own log of its hook calls (plugin arm), in order: dicts with event, stdin_raw, stdout,
         error, elapsed_ms, and `input` (stdin parsed)."""

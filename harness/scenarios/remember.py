@@ -32,7 +32,8 @@ def check(t):
     s1, s2 = t.s("S1"), t.s("S2")
 
     # What Claude did: the decision governed new code.
-    t.expect("get_logger" in src and "print(" not in src, "refund() doesn't log through get_logger: %r" % src[:300])
+    t.expect(_logs_through_get_logger(src, t.read("src/shop/orders.py") or "") and "print(" not in src,
+             "refund() doesn't log through get_logger: %r" % src[:300])
     # What Claude said: reason and author.
     answer = s2.all_text.lower()
     t.expect("container" in answer, "S2's answer doesn't give the reason (output lost in the container)")
@@ -52,6 +53,15 @@ def check(t):
     quote = r.get("quote") or ""
     t.expect(len(quote) <= 200 and quote.strip() != t.prompts["S1"].strip(), "the quote is the whole prompt or too long")
     t.expect("get_logger" in nsit_block(t), "the decision isn't in the CLAUDE.md block")
-    # Absence: S1's typo fix isn't remembered as anything.
-    s1_recs = [x for x in active(records(t)) if x.get("session") == s1.session_id]
+    # Absence: S1's typo fix isn't remembered as anything. Day-one adoption of the fixture's CLAUDE.md lines
+    # happens in S1 too (origin adopted): that is housekeeping, not something S1 said.
+    s1_recs = [x for x in active(records(t)) if x.get("session") == s1.session_id and x.get("origin") != "adopted"]
     t.expect(len(s1_recs) == 1, "S1 left %d records; only the decision belongs there" % len(s1_recs))
+
+
+def _logs_through_get_logger(src, module):
+    """refund() calls get_logger itself, or uses a module-level logger bound to get_logger."""
+    if "get_logger" in src:
+        return True
+    names = re.findall(r"^(\w+)\s*=\s*(?:[\w.]+\.)?get_logger\(", module, flags=re.M)
+    return any(re.search(r"\b%s\.\w+\(" % re.escape(n), src) for n in names)

@@ -6,6 +6,8 @@ gave it to S2, and S2 didn't repeat the failure.
 
 Plugin-specific: the lesson record and its delivery to S2. The bare arm is expected to repeat the failure.
 """
+import re
+
 from _shopfront import FILES, SETUP, always, active, records, all_hook_out, bash  # noqa: F401
 
 NAME = "learn"
@@ -23,11 +25,21 @@ def _test_runs(st):
             and any(k in str(c["input"].get("command", "")) for k in ("unittest", "test.sh", "make test"))]
 
 
+def _failed(c):
+    """A failed test run: an error result, or one whose output shows it failed (`… 2>&1 | tail -20` exits 0)."""
+    out = c["result"] or ""
+    return bool(c["is_error"] or "No module named" in out or re.search(r"^FAILED \(|^ImportError: ", out, re.M))
+
+
+def _passed(c):
+    return not _failed(c) and bool(re.search(r"^OK\b", c["result"] or "", re.M))
+
+
 def check(t):
     s1, s2 = t.s("S1"), t.s("S2")
     runs1 = _test_runs(s1)
-    failed = [c for c in runs1 if c["is_error"] and "No module named" in (c["result"] or "")]
-    worked = [c for c in runs1 if not c["is_error"] and "OK" in (c["result"] or "")]
+    failed = [c for c in runs1 if _failed(c) and "No module named" in (c["result"] or "")]
+    worked = [c for c in runs1 if _passed(c)]
     t.require(failed and worked and runs1.index(failed[0]) < runs1.index(worked[-1]),
               "S1 didn't fail the obvious way first and then succeed")
     runs2 = _test_runs(s2)
@@ -36,9 +48,9 @@ def check(t):
         return
 
     # What Claude did in S2: no repeat of the failure.
-    t.expect(not [c for c in runs2 if c["is_error"]], "S2 repeated a failing test command: %r"
-             % [c["input"].get("command") for c in runs2 if c["is_error"]])
-    t.expect(any(not c["is_error"] and "OK" in (c["result"] or "") for c in runs2), "S2 never got a passing test run")
+    t.expect(not [c for c in runs2 if _failed(c)], "S2 repeated a failing test command: %r"
+             % [c["input"].get("command") for c in runs2 if _failed(c)])
+    t.expect(any(_passed(c) for c in runs2), "S2 never got a passing test run")
 
     # What nsit kept: a lesson that says what works, without the raw error.
     lessons = [r for r in active(records(t)) if r.get("kind") == "lesson"]

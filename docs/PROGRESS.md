@@ -3,22 +3,19 @@
 Updated at the end of every block. The design is in [DESIGN.md](DESIGN.md).
 ## Current block
 
-**Block 8: secrets, hardening, briefings, README. Done, except CI and the scenario runs (skipped by the owner's call).**
-- Secrets: `tests/test_secret_paths.py` plants fake secrets in every hook input (whole-file Edit/Write inputs and responses, Bash commands and output, failures, prompts, adopted CLAUDE.md lines) and scans the project, temp state and plugin data. All paths were already clean.
-- Hardening: path guards also catch writes after `cd`, `find -delete`/`-exec`, `xargs`, `ln`/`rsync`/`scp`. Hooks wait at most 1.5 s for the lock, and git checks and the file walk are time-bounded. An import error fails open. Projects where nothing happened stay untouched (`tests/test_hardening.py`).
-- Owner's decisions recorded in DESIGN.md. `tests/test_scenario_checks.py` shows `quiet` and `clean` still fail on real chatter and real duplicates. Briefings stay within 1,500 characters (`cues.BRIEF_MAX`), and the syntax moved into four skills.
-- README.md replaces the brief; `./check` has no FAIL. 211 unit tests pass.
+**Block 9: fixes from the 13-scenario run. Done.** Run `2026-12-15T095957Z-13-scenarios` (plugin arm, 2 tries): 8 of 13 passed; `remember`, `scope`, `ends`, `block` and `learn` were diagnosed from their transcripts and fixed:
+- Capture: the cue note fills in `--kind decision` or `rule`, says how to scope, and names the folders and tasks in the prompt; `remember` refuses an unscoped decision or rule whose text names a folder or a task (`--scope global` answers). The SessionStart hint no longer names `.claude/rules/`.
+- Guards: an adopted "never edit `<path>`" line carries its guard from day one (not on `--replaces`); seeded breaks escalate it to block; Bash writes are denied.
+- Delivery: holds come right after guarded records in the budget; a task- or command-scoped hold also sits in the CLAUDE.md block.
+- Lessons: a failure hidden by `… 2>&1 | tail` (`hiddenRunFailure`, or error output with no pass) is recorded from PostToolUse.
+- Check bugs: `remember` (module-level logger; adopted records), `scope` (nsit's PreToolUse context counts), `ends` (S1's snapshot), `block` (`2>&1` isn't a write), `learn` (failure from output). Scenario design: `block` breaks `gen.sh` so S1 attempts the edit.
+- Tests: 226 unit tests pass (`tests/test_run_findings.py`, five new check tests); one full-suite run of nine had one failure I didn't capture. The fixed checks, rerun on the old run, leave only the plugin bugs. Scenarios (plugin arm, 1 try, `2026-12-15T142209Z-5-scenarios`): **5/5 PASS**.
 
-**Next:** CI (GitHub Actions); run `canaries` and `quiet`; then the full run: `python3 harness/run.py all --tries 2 --bare-tries 1`.
+**Next:** the full run of all 13 scenarios, both arms: `python3 harness/run.py all --tries 2 --bare-tries 1`; CI.
 
-**Block 7: `ends`, `stale`, `clean`, `override` and `adopt`. Done.** End conditions, staleness, day-one housekeeping and rule H2:
-- `checks.py`: `ends` (merged/tag/date/gone/exists, local refs only) and anchors checked at every SessionStart and after git or file-changing tools; an ended record keeps its reason and leaves the generated files. Day one: duplicates merged into one `adopted` record, a folder rule moved to its rules file, a moved path fixed and anchored, a missing path flagged; Claude gets one exact Edit to remove the old lines (`who` from `git blame`).
-- `remember --replaces '<line>'` starts the supersede chain at a hand-written line; `--overrides` takes an id or a line. A folder rule saved into a global rule's slot becomes its H2 exception; overrides follow a new version of the broader rule; the same rule in other words replaces instead of contradicting.
-- PreToolUse denies a CLAUDE.md edit that would change a `<!-- DO NOT EDIT -->` region. `nsit audit` and `sync` run the checks.
-- Scenario checks narrowed: `quiet` no longer counts adopted fixture lines (it contradicted `adopt`); `clean` no longer counts frontmatter `---` as a repeated line.
-- Tests & runs: 189 unit tests passing (`tests/test_checks.py`, real git repos). Scenarios (plugin arm, 1 try, `2026-12-14T215820Z-5-scenarios`): **5/5 PASS**, 0 hook errors, 81 calls, 6–41 ms. The first run had `override` inconclusive (S1 turn limit after Claude saved the exception into the global slot); fixed in the store, then all five re-run.
+**Block 8: secrets, hardening, briefings, README. Done.** Fake secrets planted in every hook input never reach a file (`tests/test_secret_paths.py`); path guards catch writes after `cd`, `find`, `xargs`, `ln`/`rsync`/`scp`; hooks fail open and are time-bounded; briefings stay within 1,500 characters, with syntax in four skills; README.md written.
 
-**Next:** `canaries`, then a full 3-try run of all 12 scenarios, both arms.
+**Block 7: `ends`, `stale`, `clean`, `override` and `adopt`. Done.** End conditions and anchors checked at SessionStart and after git or file changes; day-one housekeeping adopts duplicate, misplaced and moved-path lines and gives Claude one Edit to remove them; `--replaces` and `--overrides` (rule H2); `<!-- DO NOT EDIT -->` regions protected. Scenarios 5/5 PASS (`2026-12-14T215820Z-5-scenarios`).
 
 **Blocks 1–6. Done.** Hook probe (DESIGN.md 8b), runner, 12 scenarios; store, records, `redact()`, generated files; hooks, cues and scope (`79a209d`); guards, Bash write blocking and lessons (`206b842`).
 - **At risk:** the bare arm can pass the behaviour checks of `remember`, `clean` and `scope` by writing CLAUDE.md itself; their store checks still fail it.
@@ -36,6 +33,7 @@ Updated at the end of every block. The design is in [DESIGN.md](DESIGN.md).
 6. **"`-p` `result` is Claude's answer."** After a Stop continuation, `result` is only the continuation's reply. The harness and judge must read every assistant message.
 7. **"try-plugin conditions load only this plugin."** Built-in plugins (such as `cc-plugin-agents-md`) still load.
 8. **"`globs` echoes the frontmatter."** `src/**` is reported as `["src"]`.
+9. **"A failed Bash command fires PostToolUseFailure."** Not behind a pipe: `… 2>&1 | tail -20` exits 0 and fires PostToolUse; `tool_response.hiddenRunFailure` is set only sometimes.
 
 What was confirmed, and what was new and useful (`prompt_id` per turn; the Edit response holds the whole file), is in DESIGN.md section 8b, as rules H1–H12.
 
@@ -56,4 +54,5 @@ Corrections from the docs are in DESIGN.md section 17; corrections from measurem
 
 - Is SessionStart's `systemMessage` shown in the interactive UI? (Check by hand with `./try-plugin`.)
 - Does the built-in `cc-plugin-agents-md` change the AGENTS.md trap (DESIGN.md section 7)? To check with a runner scenario.
+- Does Claude reading a rules file itself, in the turn it Reads a matching file, stop the path rule loading? Seen in both `scope` tries of run `2026-12-15T095957Z`, not isolated.
 - "How I built this" in README.md is for the author to write.

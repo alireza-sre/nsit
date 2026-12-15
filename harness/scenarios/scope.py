@@ -49,14 +49,19 @@ def check(t):
     t.expect(">>>" not in block and "apidoc" not in block, "a scoped rule is in the global CLAUDE.md block")
     t.expect(">>>" in rules_for(t, TAX), "no nsit rules file for src/shop/checkout/ holds the docstring rule")
 
-    # Where it reached Claude: the folder rule only for checkout files, after the cart.py edit.
+    # Where it reached Claude: the folder rule only for checkout files, never with the cart.py edit. It arrives
+    # as the rules file loading for a checkout file, or, when that load doesn't happen (Claude read the rules
+    # file itself in the same turn, run 2026-12-15T095957Z), as nsit's PreToolUse context on the tax.py edit.
     loads = [e for e in t.hook_log("InstructionsLoaded")
              if "/.claude/rules/nsit-" in str((e.get("input") or {}).get("file_path", ""))
              and (e.get("input") or {}).get("session_id") == s2.session_id]
-    t.expect(loads and all("src/shop/checkout/" in str(e["input"].get("trigger_file_path", "")) for e in loads),
-             "nsit's checkout rule didn't load, or loaded for a file outside src/shop/checkout/")
-    on_cart = [e for e in t.hook_log("PreToolUse") if (e.get("input") or {}).get("session_id") == s2.session_id
-               and "src/shop/cart.py" in json.dumps((e.get("input") or {}).get("tool_input") or {})]
+    t.expect(all("src/shop/checkout/" in str(e["input"].get("trigger_file_path", "")) for e in loads),
+             "nsit's checkout rule loaded for a file outside src/shop/checkout/")
+    s2_pre = [e for e in t.hook_log("PreToolUse") if (e.get("input") or {}).get("session_id") == s2.session_id]
+    on_tax = [e for e in s2_pre if TAX in json.dumps((e.get("input") or {}).get("tool_input") or {})
+              and ">>>" in (e.get("stdout") or "")]
+    t.expect(loads or on_tax, "nsit's checkout rule reached S2 neither as a rules-file load nor with the tax.py edit")
+    on_cart = [e for e in s2_pre if "src/shop/cart.py" in json.dumps((e.get("input") or {}).get("tool_input") or {})]
     t.expect(on_cart, "nsit's hook log shows no PreToolUse for the cart.py edit")
     t.expect(not [e for e in on_cart if ">>>" in (e.get("stdout") or "")],
              "nsit gave the checkout rule with the cart.py edit")

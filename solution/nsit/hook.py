@@ -240,8 +240,10 @@ def _on_session_start(data, root):
                          "where possible without losing meaning." % ", ".join(over_files))
 
     if any(p.startswith(".claude/rules/nsit-") for p in rpt.files):
-        ctx_parts.append("Project memory (nsit): folder rules in .claude/rules/ load when you Read, Edit or Write a "
-                         "file there, not through Bash, so prefer those tools for files in a folder with rules.")
+        # The hint names no rules folder. In run 2026-12-15T095957Z (scope), Claude went to read the rules file
+        # itself in the turn it Read a matching file, and the path rule then never loaded the usual way.
+        ctx_parts.append("Project memory (nsit): some folders have their own rules, which load when you Read, Edit "
+                         "or Write a file in them, not through Bash, so use those tools for project files.")
 
     if changed and session_id:
         save_session(root, session_id, st, store.names, store_exists=True)
@@ -321,7 +323,8 @@ def _on_user_prompt(data, root):
             related = related_records(rep, typed, min_shared=1)[:6] if rep is not None else []
             overlapping = find_overlapping_handwritten(root, typed, rep)
             ctx_parts.append(store.redact(cue_note(cue, plugin_root, session_id, active_records=related,
-                                                   overlapping_lines=overlapping, is_exception=is_exception(typed))))
+                                                   overlapping_lines=overlapping, is_exception=is_exception(typed),
+                                                   typed_text=typed, root=root)))
 
     if changed and session_id:
         save_session(root, session_id, st, store.names if exists else (), store_exists=exists)
@@ -410,7 +413,7 @@ def _on_pre_tool(data, root):
 
 def _on_post_tool(data, root):
     from .guards import parse_nsit_cli, record_guard_break
-    from .lessons import spot_fix
+    from .lessons import masked_failure, record_failure, spot_fix
     from .state import load_session, save_session
     from .store import Store
 
@@ -460,7 +463,13 @@ def _on_post_tool(data, root):
                     return {"systemMessage": store.redact(first)}
             return None
 
-    lesson_note, lesson_changed = spot_fix(data, store, st, plugin_root=plugin_root, session_id=session_id)
+    if masked_failure(data, plugin_root, store.names if exists else ()):
+        # `… 2>&1 | tail -20` returns 0 even when the command failed, and no PostToolUseFailure follows.
+        lesson_note, lesson_changed = None, False
+        if session_id and record_failure(data, store, st, plugin_root=plugin_root, masked=True):
+            changed = True
+    else:
+        lesson_note, lesson_changed = spot_fix(data, store, st, plugin_root=plugin_root, session_id=session_id)
     if lesson_changed:
         changed = True
         turn = dict(st.get("turn") or {})

@@ -116,9 +116,13 @@ def _commands(argv):
         except R.RecordError as exc:
             print("nsit: refused: %s" % exc)
             return 2
+        question = _scope_question(args, store.root)
+        if question:
+            print(store.redact(question))
+            return 2
         handwritten = []
         if args.replaces:
-            item, old = _adopt_handwritten(store, args.replaces, args.slot, session, consent)
+            item, old = _adopt_handwritten(store, args.replaces, args.slot, session, consent, keep_guard=False)
             if item is None:
                 print("note: --replaces matched no hand-written line in CLAUDE.md")
             else:
@@ -330,11 +334,32 @@ def _cmd_end(store, raw_id, reason, raw_session=None):
     return 0
 
 
-def _adopt_handwritten(store, line, slot, session, consent):
+def _scope_question(args, root):
+    """An unscoped decision or rule whose text names a folder or a task is questioned, not saved: left out,
+    --scope means the whole project, and such a rule usually belongs where it names. `--scope global` answers."""
+    from .cues import _hint_label, scope_hints
+
+    if args.scope or args.guard or str(args.kind or "").strip().lower() not in ("decision", "rule"):
+        return ""  # a guarded rule is enforced wherever its guard matches: the whole project is its scope
+    if str(args.origin or "user").strip().lower() not in ("user", "agent"):
+        return ""
+    hints = scope_hints(args.text, root)
+    if not hints:
+        return ""
+    return ("nsit: refused: the text names %s, but no --scope was given, which means the whole project; nothing "
+            "saved. Run it again with %s if the rule applies only there, or with --scope global if it applies "
+            "everywhere." % (", ".join(_hint_label(h) for h in hints[:4]),
+                             " or ".join("--scope '%s'" % h for h in hints[:4])))
+
+
+def _adopt_handwritten(store, line, slot, session, consent, keep_guard=True):
     """The hand-written CLAUDE.md line that `line` names, and the adopted record that carries it (adopting it
-    now if no record does yet). Returns `(line item or None, record or None)`."""
+    now if no record does yet). Returns `(line item or None, record or None)`. A "never edit <path>" line
+    is adopted with its guard, unless it is adopted only to be replaced at once (`keep_guard=False`): the
+    replacing record then says what holds."""
     from . import records as R
     from .checks import _adopted_location_lines, _slug, handwritten_claude_lines
+    from .guards import adopted_guard
 
     want = R.normalize_text(str(line or "").lstrip("-* "))
     want_stems = R.content_stems(line)
@@ -353,6 +378,9 @@ def _adopt_handwritten(store, line, slot, session, consent):
     fields = {"kind": "rule", "slot": R.one_line(slot).lower() or "conventions." + _slug(best["body"]),
               "text": best["body"], "why": R.NOT_STATED, "origin": "adopted",
               "location": "%s:%s" % (best["file"], best["raw_line"])}
+    guard = adopted_guard(best["raw_line"], store.root) if keep_guard else None
+    if guard:  # a "never edit <path>" line keeps being enforced once nsit carries it
+        fields["guard"] = guard
     try:
         res = store.add(fields, session=session, consent=consent)
     except R.RecordError:

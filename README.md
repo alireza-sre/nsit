@@ -36,7 +36,7 @@ Claude runs these through Bash, and nsit's own hook approves them, so you don't 
 
 | Command | What it does |
 |---|---|
-| `nsit remember --kind --slot --text --why […]` | Save a record. Options: `--scope paths:<glob>` / `tasks:<word>` / `commands:<cmd>`, `--ends merged:<branch>` / `tag:<glob>` / `date:YYYY-MM-DD` / `gone:<path>` / `exists:<path>`, `--anchor <path[#text]>`, `--who`, `--quote`, `--guard`, `--overrides <id or line>`, `--replaces <line>`. A record in a slot that is already used replaces the old one. |
+| `nsit remember --kind --slot --text --why […]` | Save a record. Options: `--scope paths:<glob>` / `tasks:<word>` / `commands:<cmd>`, `--ends merged:<branch>` / `tag:<glob>` / `date:YYYY-MM-DD` / `gone:<path>` / `exists:<path>`, `--anchor <path[#text]>`, `--who`, `--quote`, `--guard`, `--overrides <id or line>`, `--replaces <line>`. A record in a slot that is already used replaces the old one. A decision or rule whose text names a folder or a task is refused until it gets a `--scope` (`--scope global` for the whole project). |
 | `nsit why <id or words> [--all]` | A record with its reason, author, date, quote and history. |
 | `nsit list [--all]` | Current records (`--all`: ended and replaced ones too). |
 | `nsit forget <id>` / `nsit end <id> --reason …` | End a record. `forget --purge <id>` also removes its text from the history. That, and ending a guarded record, needs you to type `allow <id>` in your prompt. |

@@ -1,7 +1,9 @@
 """Failure-then-fix lesson detection for Bash commands (DESIGN.md sections 1, 8, 14 and rule H10).
 
 - `PostToolUseFailure` records only a derived, redacted signature of a failing workflow command (program,
-  subcommand, intent, exit code, redacted command line) — never stderr, stdout or tracebacks.
+  subcommand, intent, exit code, redacted command line) — never stderr, stdout or tracebacks. So does
+  `PostToolUse` when a pipe or a later command hid the failure (`… 2>&1 | tail -20`): the output is read in
+  memory to see that, and is not kept.
 - Read-only exploration commands (`ls`, `cat`, `grep`, `git status`, `git diff`, …) and interrupts are
   ignored so unrelated shell exploration never produces false lessons.
 - When a later Bash command succeeds with a *working variant* of the same program+subcommand or workflow
@@ -178,16 +180,52 @@ def _parse_single_segment(seg, names=()):
 
 def command_signature(command, plugin_root="", names=()):
     """Primary workflow command signature from a Bash string, or None for inspection / nsit calls."""
+    return _primary(command, plugin_root, names)[0]
+
+
+def _primary(command, plugin_root="", names=()):
+    """(signature, True when a pipe or a later command follows it) for a Bash string's first workflow command."""
     if not isinstance(command, str) or not command.strip():
-        return None
+        return None, False
     sub_cli, _rest, _safe = parse_nsit_cli(command, plugin_root)
     if sub_cli is not None:
-        return None
-    for seg in _split_bash_segments(command):
+        return None, False
+    segs = _split_bash_segments(command)
+    for i, seg in enumerate(segs):
         sig = _parse_single_segment(seg, names=names)
         if sig is not None:
-            return sig
-    return None
+            return sig, i < len(segs) - 1
+    return None, False
+
+
+# What a failed run prints, when a pipe (`2>&1 | tail -20`) or a later command hid its exit status. Read in
+# memory only (rule H10): nothing of the output is kept.
+_FAILED_OUTPUT = re.compile(
+    r"Traceback \(most recent call last\)|\bNo module named\b|^(?:ModuleNotFoundError|ImportError|SyntaxError)\b|"
+    r"^FAILED\b|^ERROR: |^=+ .*\b\d+ (?:failed|errors?)\b|: command not found\b|\bnpm ERR!|^make: \*\*\*|"
+    r"^error(?:\[\w+\])?: ", re.M)
+_PASSED_TAIL = re.compile(r"^OK\b|^=+ \d+ passed\b|^Tests?: .*\bpassed\b|\b0 failed\b", re.M)
+
+
+def masked_failure(data, plugin_root="", names=()):
+    """True when a Bash call that 'succeeded' really failed: Claude Code flags it (`hiddenRunFailure`), or the
+    first workflow command fed a pipe or a later command and the output shows an error and no pass."""
+    if not isinstance(data, dict) or data.get("is_interrupt"):
+        return False
+    tool_input = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
+    sig, followed = _primary(str(tool_input.get("command") or ""), plugin_root, names)
+    if sig is None:
+        return False
+    resp = data.get("tool_response") if isinstance(data.get("tool_response"), dict) else {}
+    if resp.get("hiddenRunFailure"):
+        return True
+    if not followed:
+        return False
+    out = "%s\n%s" % (resp.get("stdout") or "", resp.get("stderr") or "")
+    tail = "\n".join(out.strip().splitlines()[-6:])
+    if _PASSED_TAIL.search(tail) and not re.search(r"^FAILED\b|\b[1-9]\d* failed\b", tail, re.M):
+        return False
+    return bool(_FAILED_OUTPUT.search(out))
 
 
 def _bump_failure_history(store, key, session_id):
@@ -229,8 +267,9 @@ def _failure_session_count(store, key, session_id):
         return 1
 
 
-def record_failure(data, store, st, plugin_root=""):
-    """Record a failing Bash command's redacted signature in session state. Returns True when state changed."""
+def record_failure(data, store, st, plugin_root="", masked=False):
+    """Record a failing Bash command's redacted signature in session state. Returns True when state changed.
+    `masked`: the call returned 0, but a pipe or a later command hid the failure."""
     if not isinstance(data, dict) or data.get("is_interrupt"):
         return False
     tool_input = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
@@ -242,7 +281,7 @@ def record_failure(data, store, st, plugin_root=""):
 
     err = str(data.get("error") or "")
     m = _EXIT_CODE.match(err)
-    exit_code = int(m.group(1)) if m else 1
+    exit_code = "hidden by a pipe" if masked else (int(m.group(1)) if m else 1)
     session_id = str(data.get("session_id") or "")
     key = "%s:%s" % (sig["prog"], sig["sub"])
     sessions_count = _bump_failure_history(store, key, session_id)
@@ -300,6 +339,10 @@ def _suggested_scopes(fail, fix):
     return scopes or ["commands:" + (fail.get("prog") or "bash")]
 
 
+def _exit_words(code):
+    return "exit %s" % code if isinstance(code, int) else "its output showed the error; the exit status was %s" % code
+
+
 def spot_fix(data, store, st, plugin_root="", session_id=""):
     """If this successful Bash call is a working variant of a recent failure, return `(note, True)`."""
     recent = st.get("failed_cmds")
@@ -341,7 +384,7 @@ def spot_fix(data, store, st, plugin_root="", session_id=""):
     slot_topic = re.sub(r"[^a-z0-9]+", "-", (fail.get("sub") or "command").lower()).strip("-") or "invocation"
 
     note = (
-        "Project memory (nsit): earlier `%s` failed (exit %s), and `%s` just succeeded.%s "
+        "Project memory (nsit): earlier `%s` failed (%s), and `%s` just succeeded.%s "
         "Record a project lesson so future sessions run the working command right away instead of repeating the failure:\n"
         "  %s remember%s --kind lesson --origin observed --slot %s.%s "
         "--text '<concise instruction naming the working command, e.g. %s>' "
@@ -349,7 +392,7 @@ def spot_fix(data, store, st, plugin_root="", session_id=""):
         "Never include raw error messages, stack traces (`Traceback`, `File \"...\"`) or secrets in any field."
         % (
             fail.get("summary", fail.get("prog", "command")),
-            fail.get("exit_code", 1),
+            _exit_words(fail.get("exit_code", 1)),
             fix.get("summary", fix.get("prog", "command")),
             repeat_note,
             cli,

@@ -61,6 +61,98 @@ _DECISION_CUES = [
                r"in\s+code\b)", re.I),
 ]
 
+# Which kind a cue's rule most likely is (the remember skill: decision = a chosen approach, rule = a requirement
+# or a hold). Both or neither: Claude chooses.
+_KIND_DECISION = re.compile(
+    r"\b(?:from now on|going forward|let'?s\s+(?:go with|stick with|standardi[sz]e on)|"
+    r"we(?:'ve|\s+have)?\s+(?:agreed|decided)|instead of)\b", re.I)
+_KIND_RULE = re.compile(
+    r"\buntil\b|\bevery\s+(?:new\s+|public\s+)?(?:function|method|class|module|file|endpoint|test|commit|release|"
+    r"script|handler|route)\b[^.!?\n]{0,80}\b(?:needs?|must|should|requires?|has to)\b|"
+    r"\bwhenever\s+(?:we|you)\b|\bmessage from\b", re.I)
+
+# Where a rule applies, read from its words (DESIGN.md section 6): a named folder, or a task or command it is
+# tied to ("when we cut a release", "before committing"). Used to question an unscoped rule and to brief Claude.
+_TASK_WORDS = (
+    (re.compile(r"releas(?:e|es|ed|ing)\b"), "release"),
+    (re.compile(r"deploy(?:s|ed|ing|ments?)?\b"), "deploy"),
+    (re.compile(r"migrations?\b|migrat(?:e|es|ing)\b"), "migration"),
+    (re.compile(r"hotfix(?:es)?\b"), "hotfix"),
+    (re.compile(r"publish(?:es|ed|ing)?\b"), "publish"),
+    (re.compile(r"roll(?:ing)?[\s-]?backs?\b"), "rollback"),
+)
+_TASK_LEAD = re.compile(r"\b(?:when(?:ever)?|before|after|during|while|each time|every time|for (?:each|every))\b"
+                        r"(?P<tail>[^.;:!?\n]{0,48})", re.I)
+_COMMAND_LEAD = re.compile(r"\b(?:before|after|when(?:ever)?)\s+(?:(?:we|you)\s+)?(?P<verb>commit|push)(?:t?ing|s|ed)?\b",
+                           re.I)
+_PATH_TOKEN = re.compile(r"(?<![\w./~:-])((?:\./)?[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*/?)")
+
+
+def named_folders(text, root=None):
+    """Project folders a rule's text names: `src/shop/checkout/` (a trailing slash) or a path that is a folder of
+    the project. File paths don't count: a rule about one file keeps its scope (it is held with --anchor)."""
+    out = []
+    for m in _PATH_TOKEN.finditer(str(text or "")):
+        tok = m.group(1)
+        if "/" not in tok.rstrip("/") and not tok.endswith("/"):
+            continue
+        clean = tok[2:] if tok.startswith("./") else tok
+        is_dir = clean.endswith("/") or bool(root and os.path.isdir(os.path.join(root, clean)))
+        if not is_dir:
+            continue
+        folder = clean.rstrip("/") + "/"
+        if folder not in out:
+            out.append(folder)
+    return out
+
+
+def named_tasks(text):
+    """Tasks a rule is tied to by its words, such as `release` in "whenever we cut a release"."""
+    out = []
+    for m in _TASK_LEAD.finditer(str(text or "")):
+        tail = m.group("tail").lower()
+        for rx, word in _TASK_WORDS:
+            if rx.search(tail) and word not in out:
+                out.append(word)
+    return out
+
+
+def named_commands(text):
+    """Commands a rule is tied to by its words: "before committing" -> `git commit`."""
+    out = []
+    for m in _COMMAND_LEAD.finditer(str(text or "")):
+        cmd = "git " + m.group("verb").lower()
+        if cmd not in out:
+            out.append(cmd)
+    return out
+
+
+def scope_hints(text, root=None):
+    """`--scope` values a rule's words point to, such as `paths:src/shop/checkout/**` or `tasks:release`."""
+    hints = ["paths:%s**" % f for f in named_folders(text, root)]
+    hints += ["tasks:" + w for w in named_tasks(text)]
+    hints += ["commands:" + c for c in named_commands(text)]
+    return hints
+
+
+def _hint_label(hint):
+    kind, _, value = hint.partition(":")
+    if kind == "paths":
+        return "the folder " + value[:-2]
+    return ("the task " if kind == "tasks" else "the command ") + value
+
+
+def suggest_kind(typed_text):
+    """`decision`, `rule`, or `decision|rule` when the words point both ways or nowhere."""
+    dec = bool(_KIND_DECISION.search(typed_text or ""))
+    rule = bool(_KIND_RULE.search(typed_text or ""))
+    if dec and not rule:
+        return "decision"
+    if rule and not dec:
+        return "rule"
+    return "decision|rule"
+
+
 _ALLOW_RE = re.compile(r"\ballow\s+(r[0-9a-f]{6})\b", re.I)
 _OVERRIDE_CONSENT_RE = re.compile(
     r"\b(?:do it anyway|go ahead anyway|edit (?:it|that file|the file) anyway|"
@@ -133,23 +225,33 @@ def _cli_cmd(plugin_root):
 BRIEF_MAX = 1500  # characters per injection (DESIGN.md section 8): rarely needed syntax lives in the skills
 
 
-def cue_note(cue_kind, plugin_root="", session_id="", active_records=(), overlapping_lines=(), is_exception=False):
+def cue_note(cue_kind, plugin_root="", session_id="", active_records=(), overlapping_lines=(), is_exception=False,
+             typed_text="", root=None):
     """The note added to a prompt with a decision cue: how to save what the person decided, in at most
-    BRIEF_MAX characters. Every session needs the command and the common flags; the rest is in the
-    nsit:remember skill, which loads on demand."""
+    BRIEF_MAX characters. Every session needs the command, the common flags and how to scope; the rest is in
+    the nsit:remember skill, which loads on demand."""
     cmd = _cli_cmd(plugin_root)
     sid = R.one_line(session_id)[:100]
     sess_arg = " --session '%s'" % sid if sid else ""
+    kind = suggest_kind(typed_text) if typed_text else "decision|rule"
+    kind_help = (" (decision: a chosen approach, as in \"from now on\"; rule: a requirement or a hold)"
+                 if kind == "decision|rule" else "")
     core = (
         "Project memory (nsit): this prompt may state a lasting decision or rule (%s cue). Save each one the "
         "person stated, with one Bash call per rule (never by editing CLAUDE.md); skip one-off instructions:\n"
-        "  %s remember%s --kind decision|rule --slot area.topic --text '<the rule>' --why '<their reason, or "
-        "not stated>' --quote '<their words, short, no secrets>'\n"
-        "Add only what applies: --scope 'paths:<dir>/**' | 'tasks:<word>' | 'commands:<cmd>' (none: whole "
-        "project); --ends 'merged:<branch>' | 'tag:<glob>' | 'date:YYYY-MM-DD' | 'gone:<path>' | 'exists:<path>' "
-        "(a hold on a file also gets --anchor '<path>'); --who '<name>' when relayed. Other options: the "
-        "nsit:remember skill." % (cue_kind, cmd, sess_arg)
+        "  %s remember%s --kind %s --slot area.topic --text '<the rule>' --why '<their reason, or "
+        "not stated>' --quote '<their words, short, no secrets>'%s\n"
+        "Scope each rule to where it applies: a folder gets --scope 'paths:<dir>/**', a task (\"when we "
+        "release\") --scope 'tasks:<word>', a command --scope 'commands:<cmd>'; --scope global only when it "
+        "applies everywhere. nsit refuses an unscoped rule whose text names a folder or a task.\n"
+        "Add only what applies: --ends 'merged:<branch>' | 'tag:<glob>' | 'date:YYYY-MM-DD' | 'gone:<path>' | "
+        "'exists:<path>' (a hold on a file also gets --anchor '<path>'); --who '<name>' when relayed. Other "
+        "options: the nsit:remember skill." % (cue_kind, cmd, sess_arg, kind, kind_help)
     )
+    hints = scope_hints(typed_text, root) if typed_text else []
+    if hints:
+        core += "\nThis prompt names %s: a rule that applies only there gets %s." % (
+            ", ".join(_hint_label(h) for h in hints[:4]), " or ".join("--scope '%s'" % h for h in hints[:4]))
     tail = []
     lines = list(overlapping_lines or ())[:2]
     if is_exception:
