@@ -11,6 +11,7 @@ NSIT_PROBE_DIR (outside the project), and the canaries scenario reads it to prov
 Always exits 0 (fail open): any internal exception is reported on stderr as class and line only, and written
 to `.claude/nsit/state/errors.log` once the store exists, never with the input text.
 """
+
 import json
 import os
 import sys
@@ -30,6 +31,7 @@ _ENV_VALUES = (
 def run(t0=None):
     t0 = t0 if t0 is not None else time.perf_counter()
     from . import store as _store
+
     _store.LOCK_TIMEOUT = 1.5  # well inside the shortest hook timeout (5 s in hooks.json)
     raw = sys.stdin.buffer.read().decode("utf-8", "replace")
     probe_dir = os.environ.get("NSIT_PROBE_DIR")
@@ -60,6 +62,7 @@ def run(t0=None):
         sys.stderr.write("nsit hook error: %s\n" % error)
         try:
             from .store import Store, find_root
+
             start = os.environ.get("CLAUDE_PROJECT_DIR") or (data.get("cwd") if isinstance(data, dict) else None)
             Store(find_root(start)).log_error(exc)
         except Exception:
@@ -78,6 +81,7 @@ def _redacted(out, data):
     if out is None:
         return None
     from .redact import env_names, redact, redact_obj
+
     names = env_names(_fast_root(data))
     return redact(out, names) if isinstance(out, str) else redact_obj(out, names)
 
@@ -229,8 +233,9 @@ def _on_session_start(data, root):
             used = [rep.get(rid) for rid in (st.get("used_records") or [])]
             used = [r for r in used if r and r.get("status") == "active" and not R.is_global(r)]
             if used:
-                txt = format_records_context(used, rep, store.names,
-                                             header="Active scoped records from earlier in this session (nsit):")
+                txt = format_records_context(
+                    used, rep, store.names, header="Active scoped records from earlier in this session (nsit):"
+                )
                 if txt:
                     ctx_parts.append(txt)
                     st["reminded"] = [r["id"] for r in used]
@@ -248,24 +253,34 @@ def _on_session_start(data, root):
 
     if rpt.overflow or rpt.over_soft:
         over_files = sorted(set(list(rpt.overflow) + list(rpt.over_soft)))
-        ctx_parts.append("Project memory (nsit): %s grew past 30 lines; merge similar records with `nsit remember` "
-                         "where possible without losing meaning." % ", ".join(over_files))
+        ctx_parts.append(
+            "Project memory (nsit): %s grew past 30 lines; merge similar records with `nsit remember` "
+            "where possible without losing meaning." % ", ".join(over_files)
+        )
 
     if any(p.startswith(".claude/rules/nsit-") for p in rpt.files):
         # The hint names no rules folder. In run 2026-12-15T095957Z (scope), Claude went to read the rules file
         # itself in the turn it Read a matching file, and the path rule then never loaded the usual way.
-        ctx_parts.append("Project memory (nsit): some folders have their own rules, which load when you Read, Edit "
-                         "or Write a file in them, not through Bash, so use those tools for project files.")
+        ctx_parts.append(
+            "Project memory (nsit): some folders have their own rules, which load when you Read, Edit "
+            "or Write a file in them, not through Bash, so use those tools for project files."
+        )
 
     if changed and session_id:
         save_session(root, session_id, st, store.names, store_exists=True)
-    return _out("SessionStart", "\n\n".join(ctx_parts) if ctx_parts else None,
-                "; ".join(notices) if notices else None)
+    return _out("SessionStart", "\n\n".join(ctx_parts) if ctx_parts else None, "; ".join(notices) if notices else None)
 
 
 def _on_user_prompt(data, root):
-    from .cues import (allow_counts, cue_note, detect_allows, detect_cue, has_override_consent,
-                       is_automatic_turn, strip_untyped)
+    from .cues import (
+        allow_counts,
+        cue_note,
+        detect_allows,
+        detect_cue,
+        has_override_consent,
+        is_automatic_turn,
+        strip_untyped,
+    )
     from .scope import format_records_context, match_task_records
     from .state import load_session, save_session, set_active_session
     from .store import Store
@@ -334,14 +349,26 @@ def _on_user_prompt(data, root):
             rep = store.replay() if exists else None
             related = related_records(rep, typed, min_shared=1)[:6] if rep is not None else []
             overlapping = find_overlapping_handwritten(root, typed, rep)
-            ctx_parts.append(store.redact(cue_note(cue, plugin_root, session_id, active_records=related,
-                                                   overlapping_lines=overlapping, is_exception=is_exception(typed),
-                                                   typed_text=typed, root=root)))
+            ctx_parts.append(
+                store.redact(
+                    cue_note(
+                        cue,
+                        plugin_root,
+                        session_id,
+                        active_records=related,
+                        overlapping_lines=overlapping,
+                        is_exception=is_exception(typed),
+                        typed_text=typed,
+                        root=root,
+                    )
+                )
+            )
 
     if changed and session_id:
         save_session(root, session_id, st, store.names if exists else (), store_exists=exists)
-    return _out("UserPromptSubmit", "\n\n".join(ctx_parts) if ctx_parts else None,
-                "; ".join(notices) if notices else None)
+    return _out(
+        "UserPromptSubmit", "\n\n".join(ctx_parts) if ctx_parts else None, "; ".join(notices) if notices else None
+    )
 
 
 def _on_pre_tool(data, root):
@@ -431,6 +458,7 @@ def _on_post_tool(data, root):
     from .lessons import masked_failure, record_failure, spot_fix
     from .state import load_session, save_session
     from .store import Store
+
     session_id = str(data.get("session_id") or "")
     tool_use_id = str(data.get("tool_use_id") or "")
     plugin_root = os.environ.get("CLAUDE_PLUGIN_ROOT") or ""
@@ -487,12 +515,14 @@ def _on_post_tool(data, root):
         changed = True
         turn = dict(st.get("turn") or {})
         if not turn.get("cue"):
-            turn.update({
-                "prompt_id": str(data.get("prompt_id") or ""),
-                "cue": "lesson",
-                "nudged": False,
-                "session_adds": _count_session_adds(store, session_id),
-            })
+            turn.update(
+                {
+                    "prompt_id": str(data.get("prompt_id") or ""),
+                    "cue": "lesson",
+                    "nudged": False,
+                    "session_adds": _count_session_adds(store, session_id),
+                }
+            )
             st["turn"] = turn
 
     if changed and session_id:
@@ -609,11 +639,13 @@ def _on_stop(data, root):
     plugin_root = os.environ.get("CLAUDE_PLUGIN_ROOT") or ""
     if turn.get("cue") == "lesson":
         cmd = _cli_cmd(plugin_root)
-        txt = ("Project memory (nsit) check: a failed command was followed by a working variant in this turn, "
-               "and no lesson was saved yet. If it shows how commands must be run in this project, save it now "
-               "with `%s remember --session '%s' --kind lesson --origin observed ...` (without raw tracebacks) "
-               "and repeat your reply concisely; otherwise repeat your previous answer unchanged."
-               % (cmd, session_id[:100]))
+        txt = (
+            "Project memory (nsit) check: a failed command was followed by a working variant in this turn, "
+            "and no lesson was saved yet. If it shows how commands must be run in this project, save it now "
+            "with `%s remember --session '%s' --kind lesson --origin observed ...` (without raw tracebacks) "
+            "and repeat your reply concisely; otherwise repeat your previous answer unchanged."
+            % (cmd, session_id[:100])
+        )
         return _out("Stop", txt)
     return _out("Stop", stop_nudge(plugin_root, session_id))
 
@@ -633,10 +665,15 @@ def _on_pre_compact(data, root):
     keep = [r for r in rep.active() if (session_id and r.get("session") == session_id) or r["id"] in used_ids]
     if not keep:
         return None
-    return format_records_context(
-        keep[:8], rep, store.names,
-        header="When summarizing this session, keep these active project records (nsit):",
-    ) or None
+    return (
+        format_records_context(
+            keep[:8],
+            rep,
+            store.names,
+            header="When summarizing this session, keep these active project records (nsit):",
+        )
+        or None
+    )
 
 
 def _get(data, path):
@@ -707,4 +744,3 @@ def _record(probe_dir, event, raw, text, error=None, elapsed_ms=None):
     name = "%d-%d-%s.json" % (time.time_ns(), os.getpid(), event)
     with open(os.path.join(probe_dir, name), "w", encoding="utf-8") as fh:
         json.dump(entry, fh, indent=2)
-

@@ -2,6 +2,7 @@
 
 Run: python3 -m unittest discover -s tests   (pytest collects it too)
 """
+
 import os
 import unittest
 
@@ -56,17 +57,29 @@ class Families(unittest.TestCase):
 
     def test_assignment_forms(self):
         tail = "a1B2c3D4e5F6g7"
-        for text in ("password=" + tail, "export API_TOKEN=" + tail, "DB_PASS = '" + tail + "'",
-                     'client_secret: "' + tail + '"', '"access_key": "' + tail + '"', "--password " + tail,
-                     "--api-key=" + tail, "PAYMENT_KEY=" + tail, "the secret is " + tail + "xyz0"):
+        for text in (
+            "password=" + tail,
+            "export API_TOKEN=" + tail,
+            "DB_PASS = '" + tail + "'",
+            'client_secret: "' + tail + '"',
+            '"access_key": "' + tail + '"',
+            "--password " + tail,
+            "--api-key=" + tail,
+            "PAYMENT_KEY=" + tail,
+            "the secret is " + tail + "xyz0",
+        ):
             with self.subTest(text=text):
                 out = redact(text)
                 self.assertNotIn(tail, out)
                 self.assertIn(PLACEHOLDER, out)
 
     def test_references_are_not_secrets(self):
-        for text in ("PAYMENT_KEY=os.environ['PAYMENT_KEY']", "password=$DB_PASSWORD", "token=${TOKEN}",
-                     "api_key=None"):
+        for text in (
+            "PAYMENT_KEY=os.environ['PAYMENT_KEY']",
+            "password=$DB_PASSWORD",
+            "token=${TOKEN}",
+            "api_key=None",
+        ):
             with self.subTest(text=text):
                 self.assertEqual(redact(text), text)
 
@@ -102,8 +115,13 @@ class Idempotent(unittest.TestCase):
                 self.assertFalse(looks_secret(once))
 
     def test_placeholder_is_never_taken_for_a_value(self):
-        for text in ("password=" + PLACEHOLDER, "API_KEY: " + PLACEHOLDER, "--token " + PLACEHOLDER,
-                     "postgres://%s@db/x" % PLACEHOLDER, "Bearer " + PLACEHOLDER):
+        for text in (
+            "password=" + PLACEHOLDER,
+            "API_KEY: " + PLACEHOLDER,
+            "--token " + PLACEHOLDER,
+            "postgres://%s@db/x" % PLACEHOLDER,
+            "Bearer " + PLACEHOLDER,
+        ):
             self.assertEqual(redact(text), text)
 
     def test_non_strings_pass_through(self):
@@ -121,16 +139,25 @@ class Idempotent(unittest.TestCase):
 
     def test_an_absolute_path_with_a_random_suffix_is_not_a_secret(self):
         """Hook output now goes through redact() whole: /tmp/nsit-run-clean-n6la4b3v/CLAUDE.md was cut."""
-        for path in ("/tmp/nsit-run-clean-n6la4b3v/CLAUDE.md", "see /tmp/nsit-run-quiet-g_di237p/CLAUDE.md here",
-                     "~/work/build-2026-12-15T150610Z-2a/out.log", "./node_modules/.cache/v8-compile-1a2b3c4d/x9.js"):
+        for path in (
+            "/tmp/nsit-run-clean-n6la4b3v/CLAUDE.md",
+            "see /tmp/nsit-run-quiet-g_di237p/CLAUDE.md here",
+            "~/work/build-2026-12-15T150610Z-2a/out.log",
+            "./node_modules/.cache/v8-compile-1a2b3c4d/x9.js",
+        ):
             self.assertEqual(redact(path), path)
         b64 = "/K7MDENG/bPxRfiCYEXAMPLEKEY12345678aB3dE5fG7hJ9kL"  # a long random part is still cut
         self.assertNotIn("bPxRfiCYEXAMPLEKEY12345678aB3dE5fG7hJ9kL", redact(b64))
 
     def test_redact_obj_walks_nested_values_and_keeps_keys(self):
         secret, tail = T.fake_secrets()["github"]
-        obj = {"text": "use " + secret, "scope": ["paths:a/**", secret], "guard": {"cmd": secret, "breaks": 2},
-               "n": 1, secret[:3]: "k"}
+        obj = {
+            "text": "use " + secret,
+            "scope": ["paths:a/**", secret],
+            "guard": {"cmd": secret, "breaks": 2},
+            "n": 1,
+            secret[:3]: "k",
+        }
         out = redact_obj(obj)
         self.assertNotIn(tail, repr(out))
         self.assertEqual(out["guard"]["breaks"], 2)
@@ -145,8 +172,11 @@ class RecordedFalsePositives(unittest.TestCase):
     def test_a_git_commit_hash(self):
         log = "commit 6ab30815e2fd26effbba668a44c585dd171d4049\nAuthor: Sam <s@x>\n"
         self.assertEqual(redact(log), log)
-        for named in ("parent 54648c0c488521117db20ca4b70336ed25a57a3c", "sha256:" + "ab12" * 16,
-                      "index e09f1d5bf46718666da767d919f85ca7b1ba2e97..2064e68c2b9afe79d8534f6ef63f54ccd903649b"):
+        for named in (
+            "parent 54648c0c488521117db20ca4b70336ed25a57a3c",
+            "sha256:" + "ab12" * 16,
+            "index e09f1d5bf46718666da767d919f85ca7b1ba2e97..2064e68c2b9afe79d8534f6ef63f54ccd903649b",
+        ):
             self.assertEqual(redact(named), named)
         bare = "6ab30815e2fd26effbba668a44c585dd171d4049"
         self.assertEqual(redact("token " + bare), "token " + PLACEHOLDER)
@@ -155,7 +185,9 @@ class RecordedFalsePositives(unittest.TestCase):
     def test_code_that_reads_the_key_from_the_environment(self):
         code = 'PAYMENT_KEY = os.environ.get("PAYMENT_KEY")\n'
         self.assertEqual(redact(code, {"PAYMENT_KEY"}), code)
-        self.assertEqual(redact('PAYMENT_KEY = "4f3fc289591b5a5b"', {"PAYMENT_KEY"}), 'PAYMENT_KEY = "%s"' % PLACEHOLDER)
+        self.assertEqual(
+            redact('PAYMENT_KEY = "4f3fc289591b5a5b"', {"PAYMENT_KEY"}), 'PAYMENT_KEY = "%s"' % PLACEHOLDER
+        )
 
     def test_a_stand_in_value(self):
         cmd = "PYTHONPATH=src PAYMENT_KEY=dummy python3 -c 'import shop'"
@@ -172,12 +204,14 @@ class RecordedFalsePositives(unittest.TestCase):
 
 class EnvNames(unittest.TestCase):
     def setUp(self):
-        self.root = T.tmp_project(files={
-            ".env": "# comment\nSHOP_DB=pa55word\nexport PAYMENT_KEY=xyz\n  SPACED = 1\nnot a line\n",
-            ".env.local": "LOCAL_ONLY=abc\n",
-            ".env.example": "EXAMPLE_NAME=\n",
-            "env.txt": "NOT_ENV=1\n",
-        })
+        self.root = T.tmp_project(
+            files={
+                ".env": "# comment\nSHOP_DB=pa55word\nexport PAYMENT_KEY=xyz\n  SPACED = 1\nnot a line\n",
+                ".env.local": "LOCAL_ONLY=abc\n",
+                ".env.example": "EXAMPLE_NAME=\n",
+                "env.txt": "NOT_ENV=1\n",
+            }
+        )
 
     def tearDown(self):
         T.remove(self.root)

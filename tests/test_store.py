@@ -2,6 +2,7 @@
 
 Run: python3 -m unittest discover -s tests
 """
+
 import json
 import os
 import unittest
@@ -66,10 +67,10 @@ class Kept(Base):
     def test_every_kept_record_has_why_who_when_scope_ends(self):
         self.add()
         self.add(slot="a.b", text="Ask before deploying", why="not stated", origin="agent")
-        self.add(slot="a.c", text="Docstrings need examples", scope=["paths:src/**"], ends="merged:redesign",
-                 who="Priya")
-        self.add(slot="a.d", text="pytest -q is slow here", kind="lesson", origin="observed",
-                 scope=["commands:pytest"])
+        self.add(
+            slot="a.c", text="Docstrings need examples", scope=["paths:src/**"], ends="merged:redesign", who="Priya"
+        )
+        self.add(slot="a.d", text="pytest -q is slow here", kind="lesson", origin="observed", scope=["commands:pytest"])
         events = raw_events(self.st)
         self.assertEqual(len(events), 4)
         for e in events:
@@ -115,15 +116,20 @@ class Versions(Base):
         self.assertEqual(len(writes), 1)
 
     def test_a_chain_black_ruff_make_fmt(self):
-        black = self.add(slot="fmt.tool", text="Format code with black", origin="adopted",
-                         location="CLAUDE.md:- Format code with `black`.")
+        black = self.add(
+            slot="fmt.tool",
+            text="Format code with black",
+            origin="adopted",
+            location="CLAUDE.md:- Format code with `black`.",
+        )
         ruff = self.add(slot="fmt.tool", text="Format code with ruff format", why="faster")
         fmt = self.add(slot="fmt.tool", text="Run make fmt", why="it pins the formatter CI uses")
         rep = self.st.replay()
         self.assertEqual(rep.get(fmt.id)["supersedes"], ruff.id)
         self.assertEqual(rep.get(ruff.id)["supersedes"], black.id)
-        self.assertEqual([rep.get(x)["status"] for x in (black.id, ruff.id, fmt.id)],
-                         ["superseded", "superseded", "active"])
+        self.assertEqual(
+            [rep.get(x)["status"] for x in (black.id, ruff.id, fmt.id)], ["superseded", "superseded", "active"]
+        )
 
     def test_a_new_why_alone_is_a_new_version(self):
         a = self.add()
@@ -169,8 +175,12 @@ class Duplicates(Base):
 
 class Guards(Base):
     def test_replacing_a_guarded_record_needs_consent(self):
-        g = self.add(slot="gen.hand-edit", text="Never edit generated/ by hand", why="gen.sh overwrites it",
-                     guard="tool=Edit,path=generated/**,level=block")
+        g = self.add(
+            slot="gen.hand-edit",
+            text="Never edit generated/ by hand",
+            why="gen.sh overwrites it",
+            guard="tool=Edit,path=generated/**,level=block",
+        )
         self.assertEqual(g.record["guard"], {"tool": "Edit", "path": "generated/**", "level": "block", "breaks": 0})
         with self.assertRaises(S.NeedsConsent):
             self.add(slot="gen.hand-edit", text="Edit generated/ freely", why="x")
@@ -231,18 +241,30 @@ class Secrets(Base):
             fh.write("SHOP_DB=unused\n")
         st = S.Store(self.root)
         s = {k: v[0] for k, v in fakes.items()}
-        for i, (name, secret) in enumerate(s.items()):
-            st.add({"kind": "fact", "slot": "s.n%d" % i, "text": "Text %d %s" % (i, secret),
-                    "why": "because " + secret, "who": "Sam " + secret, "via": secret, "quote": "said " + secret,
+        for i, (_name, secret) in enumerate(s.items()):
+            st.add(
+                {
+                    "kind": "fact",
+                    "slot": "s.n%d" % i,
+                    "text": "Text %d %s" % (i, secret),
+                    "why": "because " + secret,
+                    "who": "Sam " + secret,
+                    "via": secret,
+                    "quote": "said " + secret,
                     "scope": ["paths:src/%d/**" % i, "commands:run " + secret, "tasks:" + secret],
-                    "ends": "date:2030-01-01", "anchors": ["src/x.py#" + secret],
-                    "location": "CLAUDE.md:" + secret, "origin": "adopted"},
-                   session="sess " + secret)
+                    "ends": "date:2030-01-01",
+                    "anchors": ["src/x.py#" + secret],
+                    "location": "CLAUDE.md:" + secret,
+                    "origin": "adopted",
+                },
+                session="sess " + secret,
+            )
         rid = st.replay().active()[0]["id"]
         st.set(rid, {"reason": "ended because " + s["github"], "status": "ended"}, session=s["aws"])
         st.set(st.replay().active()[0]["id"], {"guard": "tool=Bash,cmd=curl " + s["bearer"]})
         st.add({"kind": "fact", "slot": "env.db", "text": "connect with SHOP_DB=pa55w0rdX", "why": "x"})
         from nsit.render import regenerate
+
         regenerate(st)
         needles = {k: v[1] for k, v in fakes.items()}
         needles["env-value"] = "pa55w0rdX"

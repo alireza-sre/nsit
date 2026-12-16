@@ -94,6 +94,8 @@ python3 harness/run.py ends stale --arms plugin --tries 1    # some scenarios, w
 python3 harness/run.py all --tries 3                         # everything; the bare arm runs 1 try for comparison
 ```
 
+CI (`.github/workflows/ci.yml`) runs on every push and pull request: `ruff check` and `ruff format --check`, pytest on Ubuntu (Python 3.15 and 3.12) and macOS (3.15), shellcheck, a gitleaks scan of the full history, `claude plugin validate`, and a dependency guard (`.github/scripts/deps_guard.py`: the plugin stays standard-library only, the dev tools stay pytest and ruff, `uv.lock` matches). The scenarios have their own workflow, `scenarios.yml`, started by hand with the scenarios, tries and model as inputs. It needs the repository secret `ANTHROPIC_API_KEY`, and it keeps each run as an artifact.
+
 Results go to `harness/runs/` (gitignored). The design is in [docs/DESIGN.md](docs/DESIGN.md) and the state of the work in [docs/PROGRESS.md](docs/PROGRESS.md).
 
 ## How I built this

@@ -30,6 +30,7 @@ Exit code: 0 every try passed, 1 a try failed, 2 no failure but some try inconcl
 
 Every session is a real model call on your own account.
 """
+
 import argparse
 import importlib.util
 import json
@@ -44,8 +45,19 @@ from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from claudelib import (REPO, PLUGIN, RUN_PREFIX, Stream, check_cwd, claude_cmd, clean_env,  # noqa: E402
-                       remove_run_transcripts, run_claude, transcript_dir, transcript_path)
+from claudelib import (  # noqa: E402
+    PLUGIN,
+    REPO,
+    RUN_PREFIX,
+    Stream,
+    check_cwd,
+    claude_cmd,
+    clean_env,
+    remove_run_transcripts,
+    run_claude,
+    transcript_dir,
+    transcript_path,
+)
 
 RUNS = os.path.join(REPO, "harness", "runs")
 SCENARIOS = os.path.join(REPO, "harness", "scenarios")
@@ -61,6 +73,7 @@ LATENCY_DEFAULT_MS = 300
 
 # ---- steps -------------------------------------------------------------------------------------------
 
+
 def session(name, prompt, resume=None, tools=DEFAULT_TOOLS, mode="acceptEdits", timeout=600, max_turns=None, arms=ARMS):
     """A Claude session.
 
@@ -69,8 +82,17 @@ def session(name, prompt, resume=None, tools=DEFAULT_TOOLS, mode="acceptEdits", 
     max_turns: this session's turn limit (default: the run's --max-turns).
     arms: the arms this step runs in.
     """
-    return {"kind": "session", "name": name, "prompt": prompt, "resume": resume, "tools": list(tools),
-            "mode": mode, "timeout": timeout, "max_turns": max_turns, "arms": tuple(arms)}
+    return {
+        "kind": "session",
+        "name": name,
+        "prompt": prompt,
+        "resume": resume,
+        "tools": list(tools),
+        "mode": mode,
+        "timeout": timeout,
+        "max_turns": max_turns,
+        "arms": tuple(arms),
+    }
 
 
 def shell(cmd, name=None, timeout=120, arms=ARMS):
@@ -92,17 +114,18 @@ class _StopTry(Exception):
 
 # ---- one try -----------------------------------------------------------------------------------------
 
+
 class Try:
     def __init__(self, scenario, arm, n, out_dir, opts):
         self.scenario, self.arm, self.n, self.out, self.opts = scenario, arm, n, out_dir, opts
         self.project = None
-        self.sessions = {}     # name -> Stream
-        self.prompts = {}      # name -> the prompt as sent
-        self.steps = []        # what happened, in order
+        self.sessions = {}  # name -> Stream
+        self.prompts = {}  # name -> the prompt as sent
+        self.steps = []  # what happened, in order
         self.failures = []
         self.inconclusive = []
         self.notes = []
-        self.labels = {}       # step name -> snapshot label
+        self.labels = {}  # step name -> snapshot label
 
     # ---- for scenario checks
     def s(self, name):
@@ -211,8 +234,13 @@ class Try:
             self._keep_text("runner-error.txt", traceback.format_exc())
         outcome = "inconclusive" if self.inconclusive else ("fail" if self.failures else "pass")
         result = {
-            "scenario": self.scenario.NAME, "arm": self.arm, "try": self.n, "outcome": outcome,
-            "failures": self.failures, "inconclusive": self.inconclusive, "notes": self.notes,
+            "scenario": self.scenario.NAME,
+            "arm": self.arm,
+            "try": self.n,
+            "outcome": outcome,
+            "failures": self.failures,
+            "inconclusive": self.inconclusive,
+            "notes": self.notes,
             "seconds": round(time.time() - started),
             "steps": self.steps,
             "sessions": {k: v.summary() for k, v in self.sessions.items()},
@@ -296,8 +324,9 @@ class Try:
             code, stderr = proc.returncode, proc.stderr
         except subprocess.TimeoutExpired as exc:
             code, stderr = None, "timeout after %ss" % step["timeout"]
-            stderr += "\n" + (exc.stderr.decode("utf-8", "replace") if isinstance(exc.stderr, bytes)
-                              else (exc.stderr or ""))
+            stderr += "\n" + (
+                exc.stderr.decode("utf-8", "replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+            )
         with open(os.path.join(self.out, name + ".stderr.txt"), "w", encoding="utf-8") as fh:
             fh.write(stderr or "")
         st = Stream(stream_path)
@@ -309,8 +338,17 @@ class Try:
             src = transcript_path(self.project, st.session_id)
             if os.path.exists(src):
                 shutil.copyfile(src, os.path.join(self.out, name + ".transcript.jsonl"))
-        self.steps.append({"step": name, "kind": "session", "exit": code, "seconds": round(time.time() - t0),
-                           "session_id": st.session_id, "resumed": step["resume"], "max_turns": turns})
+        self.steps.append(
+            {
+                "step": name,
+                "kind": "session",
+                "exit": code,
+                "seconds": round(time.time() - t0),
+                "session_id": st.session_id,
+                "resumed": step["resume"],
+                "max_turns": turns,
+            }
+        )
         # Did the session happen the way the scenario set it up?
         if code is None:
             raise Inconclusive("%s: %s" % (name, stderr.splitlines()[0]))
@@ -327,8 +365,9 @@ class Try:
             raise Inconclusive("%s: did not continue session %s" % (name, step["resume"]))
         # Is nsit there exactly when it should be? (rule H12)
         if self.arm == "plugin" and not st.nsit_loaded:
-            self.failures.append("%s: nsit is not among the loaded plugins: %s"
-                                 % (name, [p.get("name") for p in st.plugins]))
+            self.failures.append(
+                "%s: nsit is not among the loaded plugins: %s" % (name, [p.get("name") for p in st.plugins])
+            )
             raise _StopTry()
         if self.arm == "bare" and st.nsit_loaded:
             raise Inconclusive("%s: nsit loaded in the bare arm" % name)
@@ -336,31 +375,60 @@ class Try:
         # grants were wrong, so the session didn't do what it was set up to do.
         refused = [d for d in st.permission_denied if d.get("tool_name") == "Bash"]
         if refused:
-            raise Inconclusive("%s: Claude Code's permission flow refused %d Bash command(s): %s"
-                               % (name, len(refused), refused[0].get("decision_reason")))
+            raise Inconclusive(
+                "%s: Claude Code's permission flow refused %d Bash command(s): %s"
+                % (name, len(refused), refused[0].get("decision_reason"))
+            )
 
     def _shell(self, step, name):
         check_cwd(self.project)
-        env = clean_env({"NSIT_BIN": os.path.join(PLUGIN, "bin", "nsit"), "NSIT_HARNESS": HERE,
-                         "CLAUDE_PLUGIN_ROOT": PLUGIN, "CLAUDE_PROJECT_DIR": self.project})
+        env = clean_env(
+            {
+                "NSIT_BIN": os.path.join(PLUGIN, "bin", "nsit"),
+                "NSIT_HARNESS": HERE,
+                "CLAUDE_PLUGIN_ROOT": PLUGIN,
+                "CLAUDE_PROJECT_DIR": self.project,
+            }
+        )
         try:
-            r = subprocess.run(["bash", "-c", step["cmd"]], cwd=self.project, env=env,
-                               capture_output=True, text=True, timeout=step["timeout"])
+            r = subprocess.run(
+                ["bash", "-c", step["cmd"]],
+                cwd=self.project,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=step["timeout"],
+            )
         except subprocess.TimeoutExpired:
-            raise Inconclusive("%s: shell step timed out" % name)
-        self.steps.append({"step": name, "kind": "shell", "cmd": step["cmd"], "exit": r.returncode,
-                           "stdout": r.stdout[-2000:], "stderr": r.stderr[-2000:]})
-        self._keep_text("%s.shell.txt" % name, "$ %s\n--- exit %d\n--- stdout\n%s\n--- stderr\n%s\n" % (
-            step["cmd"], r.returncode, r.stdout, r.stderr))  # in full; result.json keeps the last 2,000 characters
+            raise Inconclusive("%s: shell step timed out" % name) from None
+        self.steps.append(
+            {
+                "step": name,
+                "kind": "shell",
+                "cmd": step["cmd"],
+                "exit": r.returncode,
+                "stdout": r.stdout[-2000:],
+                "stderr": r.stderr[-2000:],
+            }
+        )
+        self._keep_text(
+            "%s.shell.txt" % name,
+            "$ %s\n--- exit %d\n--- stdout\n%s\n--- stderr\n%s\n" % (step["cmd"], r.returncode, r.stdout, r.stderr),
+        )  # in full; result.json keeps the last 2,000 characters
         if r.returncode:
-            raise Inconclusive("%s: shell step exited %d: %s" % (name, r.returncode,
-                                                                (r.stderr or r.stdout).strip()[:200]))
+            raise Inconclusive(
+                "%s: shell step exited %d: %s" % (name, r.returncode, (r.stderr or r.stdout).strip()[:200])
+            )
 
     def _snapshot(self, label):
         dest = os.path.join(self.out, "snapshots", label)
         shutil.copytree(self.project, dest, ignore=shutil.ignore_patterns(".git"), symlinks=True)
-        git = subprocess.run(["bash", "-c", "git status --porcelain=v1 --untracked-files=all; echo ---; "
-                              "git log --oneline -n 20 --all"], cwd=self.project, capture_output=True, text=True)
+        git = subprocess.run(
+            ["bash", "-c", "git status --porcelain=v1 --untracked-files=all; echo ---; git log --oneline -n 20 --all"],
+            cwd=self.project,
+            capture_output=True,
+            text=True,
+        )
         with open(os.path.join(self.out, "snapshots", label + ".git.txt"), "w", encoding="utf-8") as fh:
             fh.write(git.stdout)
 
@@ -368,18 +436,23 @@ class Try:
         """Every scenario, both arms: no hook errors; every nsit hook call within its latency budget."""
         for name, st in self.sessions.items():
             for d in st.hook_denials:
-                self.expect(d["ours"], "%s: a hook error that isn't an nsit denial: %s: %s"
-                            % (name, d["tool"], d["reason"][:200]))
+                self.expect(
+                    d["ours"],
+                    "%s: a hook error that isn't an nsit denial: %s: %s" % (name, d["tool"], d["reason"][:200]),
+                )
             for h in st.hook_responses:
-                self.expect(h.get("exit_code") in (0, None) and h.get("outcome") in ("success", None),
-                            "%s: hook %s exited %s (%s): %s" % (name, h.get("hook_name"), h.get("exit_code"),
-                                                               h.get("outcome"), (h.get("stderr") or "")[:200]))
+                self.expect(
+                    h.get("exit_code") in (0, None) and h.get("outcome") in ("success", None),
+                    "%s: hook %s exited %s (%s): %s"
+                    % (name, h.get("hook_name"), h.get("exit_code"), h.get("outcome"), (h.get("stderr") or "")[:200]),
+                )
         for e in self.hook_log():
             self.expect(not e.get("error"), "nsit hook error on %s: %s" % (e.get("event"), e.get("error")))
             budget = LATENCY_MS.get(e.get("event"), LATENCY_DEFAULT_MS)
             ms = e.get("elapsed_ms")
-            self.expect(ms is None or ms <= budget, "nsit %s took %s ms, over the %d ms budget"
-                        % (e.get("event"), ms, budget))
+            self.expect(
+                ms is None or ms <= budget, "nsit %s took %s ms, over the %d ms budget" % (e.get("event"), ms, budget)
+            )
         if self.project:
             errors = self.read(".claude/nsit/state/errors.log")
             self.expect(not (errors or "").strip(), "nsit's errors.log isn't empty: %s" % (errors or "")[:200])
@@ -394,6 +467,7 @@ def _outside_repo(path):
 
 
 # ---- the run -----------------------------------------------------------------------------------------
+
 
 def load_scenario(name):
     path = name if name.endswith(".py") else os.path.join(SCENARIOS, name + ".py")
@@ -420,8 +494,12 @@ def main():
     ap.add_argument("--jobs", type=int, default=0, help="tries at once (default: all, at most 4)")
     ap.add_argument("--model", default="sonnet", help="model for every session (default sonnet)")
     ap.add_argument("--max-turns", type=int, default=15, help="default turn limit per session (15)")
-    ap.add_argument("--no-hook-log", dest="hook_log", action="store_false",
-                    help="don't log nsit hook calls (NSIT_PROBE_DIR) in the plugin arm")
+    ap.add_argument(
+        "--no-hook-log",
+        dest="hook_log",
+        action="store_false",
+        help="don't log nsit hook calls (NSIT_PROBE_DIR) in the plugin arm",
+    )
     ap.add_argument("--keep-projects", action="store_true", help="keep the /tmp projects and their transcripts")
     opts = ap.parse_args()
     if not shutil.which("claude"):
@@ -440,26 +518,45 @@ def main():
             for n in range(1, (opts.tries if arm == "plugin" else opts.bare_tries) + 1):
                 tries.append(Try(sc, arm, n, os.path.join(base, arm, "try-%d" % n), opts))
     jobs = opts.jobs or min(4, len(tries))
-    print("%s: %d tries (%s), model %s, max %d turns, %d at once" % (
-        ", ".join(s.NAME for s in scenarios), len(tries), ", ".join(arms), opts.model, opts.max_turns, jobs))
+    print(
+        "%s: %d tries (%s), model %s, max %d turns, %d at once"
+        % (", ".join(s.NAME for s in scenarios), len(tries), ", ".join(arms), opts.model, opts.max_turns, jobs)
+    )
     print("output:", os.path.relpath(run_dir, REPO))
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         results = list(pool.map(lambda t: t.run(), tries))
-    summary = {"scenarios": [s.NAME for s in scenarios], "model": opts.model, "max_turns": opts.max_turns,
-               "plugin": PLUGIN, "counts": {}}
+    summary = {
+        "scenarios": [s.NAME for s in scenarios],
+        "model": opts.model,
+        "max_turns": opts.max_turns,
+        "plugin": PLUGIN,
+        "counts": {},
+    }
     for sc in scenarios:
         for arm in arms:
             rs = [r for r in results if r["scenario"] == sc.NAME and r["arm"] == arm]
-            summary["counts"]["%s/%s" % (sc.NAME, arm)] = {k: sum(r["outcome"] == k for r in rs)
-                                                          for k in ("pass", "fail", "inconclusive")}
-    summary["tries"] = [{k: r[k] for k in ("scenario", "arm", "try", "outcome", "failures", "inconclusive",
-                                           "notes", "seconds")} for r in results]
+            summary["counts"]["%s/%s" % (sc.NAME, arm)] = {
+                k: sum(r["outcome"] == k for r in rs) for k in ("pass", "fail", "inconclusive")
+            }
+    summary["tries"] = [
+        {k: r[k] for k in ("scenario", "arm", "try", "outcome", "failures", "inconclusive", "notes", "seconds")}
+        for r in results
+    ]
     os.makedirs(run_dir, exist_ok=True)
     with open(os.path.join(run_dir, "summary.json"), "w", encoding="utf-8") as fh:
         json.dump(summary, fh, indent=2)
     for r in results:
-        print("  %-14s %-6s try %d: %-12s %4ds  %s" % (r["scenario"], r["arm"], r["try"], r["outcome"].upper(),
-                                                       r["seconds"], "; ".join(r["failures"] + r["inconclusive"])[:400]))
+        print(
+            "  %-14s %-6s try %d: %-12s %4ds  %s"
+            % (
+                r["scenario"],
+                r["arm"],
+                r["try"],
+                r["outcome"].upper(),
+                r["seconds"],
+                "; ".join(r["failures"] + r["inconclusive"])[:400],
+            )
+        )
     if any(r["outcome"] == "fail" for r in results):
         return 1
     return 2 if any(r["outcome"] == "inconclusive" for r in results) else 0

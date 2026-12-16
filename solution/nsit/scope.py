@@ -7,6 +7,7 @@ Where each scope reaches Claude:
 - `tasks:<keyword>,…`  -> UserPromptSubmit `additionalContext` (at most 5 records)
 - `commands:<pat>,…`   -> PreToolUse `additionalContext` on Bash (at most 5 records)
 """
+
 import fnmatch
 import os
 import re
@@ -18,11 +19,41 @@ from .render import _order, rule_file_map
 CONTEXT_CAP = 1500
 MAX_MATCHED = 5
 
-_TASK_FILLER = frozenset({
-    "a", "an", "the", "to", "for", "on", "in", "of", "at", "by", "with", "when", "whenever", "while",
-    "before", "after", "cut", "cutting", "prepare", "preparing", "make", "making", "run", "running",
-    "do", "doing", "create", "creating", "start", "starting", "new",
-})
+_TASK_FILLER = frozenset(
+    {
+        "a",
+        "an",
+        "the",
+        "to",
+        "for",
+        "on",
+        "in",
+        "of",
+        "at",
+        "by",
+        "with",
+        "when",
+        "whenever",
+        "while",
+        "before",
+        "after",
+        "cut",
+        "cutting",
+        "prepare",
+        "preparing",
+        "make",
+        "making",
+        "run",
+        "running",
+        "do",
+        "doing",
+        "create",
+        "creating",
+        "start",
+        "starting",
+        "new",
+    }
+)
 _SUBCMD_SPLIT = re.compile(r"\s*(?:&&|\|\||[;|\n])\s*")
 _ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=(?:\"[^\"]*\"|'[^']*'|[^\s]*)\s+")
 _WORD_RE = re.compile(r"[a-z0-9]+")
@@ -36,16 +67,16 @@ def _glob_to_regex(pat):
     i, n = 0, len(pat)
     out = ["^"]
     while i < n:
-        if pat[i:i + 4] == "/**/":
+        if pat[i : i + 4] == "/**/":
             out.append("(?:/.*/|/)")
             i += 4
-        elif pat[i:i + 3] == "**/":
+        elif pat[i : i + 3] == "**/":
             out.append("(?:.*/)?")
             i += 3
-        elif pat[i:i + 3] == "/**" and i + 3 == n:
+        elif pat[i : i + 3] == "/**" and i + 3 == n:
             out.append("/.*")
             i += 3
-        elif pat[i:i + 2] == "**":
+        elif pat[i : i + 2] == "**":
             out.append(".*")
             i += 2
         elif pat[i] == "*":
@@ -60,7 +91,7 @@ def _glob_to_regex(pat):
                 out.append(re.escape("["))
                 i += 1
             else:
-                inner = pat[i + 1:j]
+                inner = pat[i + 1 : j]
                 if inner.startswith("!"):
                     inner = "^" + inner[1:]
                 out.append("[" + inner + "]")
@@ -172,7 +203,7 @@ def _strip_env_prefix(subcmd):
         m = _ENV_ASSIGN.match(s)
         if not m:
             break
-        s = s[m.end():].lstrip()
+        s = s[m.end() :].lstrip()
     return s
 
 
@@ -190,8 +221,9 @@ def _cmd_pattern_matches(subcmds, pat):
                 if fnmatch.fnmatchcase(cand, p) or fnmatch.fnmatchcase(cand, p + " *"):
                     return True
                 first = cand.split()[0] if cand.split() else ""
-                if len(p_tokens) == 1 and (fnmatch.fnmatchcase(first, p)
-                                           or fnmatch.fnmatchcase(os.path.basename(first), p)):
+                if len(p_tokens) == 1 and (
+                    fnmatch.fnmatchcase(first, p) or fnmatch.fnmatchcase(os.path.basename(first), p)
+                ):
                     return True
             else:
                 rx = r"(?:^|[\s/\"'])" + r"\s+".join(map(re.escape, p_tokens)) + r"(?:$|[\s\"';|&])"

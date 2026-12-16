@@ -2,6 +2,7 @@
 
 Run: python3 -m unittest discover -s tests
 """
+
 import json
 import os
 import subprocess
@@ -65,7 +66,9 @@ class Check:
 
 class Processes(Check, unittest.TestCase):
     def setUp(self):
-        self.root = T.tmp_project(files={"CLAUDE.md": "# Project\n\n<!-- DO NOT EDIT -->\nkeep\n<!-- END DO NOT EDIT -->\n"})
+        self.root = T.tmp_project(
+            files={"CLAUDE.md": "# Project\n\n<!-- DO NOT EDIT -->\nkeep\n<!-- END DO NOT EDIT -->\n"}
+        )
 
     def tearDown(self):
         T.remove(self.root)
@@ -74,8 +77,15 @@ class Processes(Check, unittest.TestCase):
         n, m = 8, 6
         go = os.path.join(self.root, "go")
         code = CHILD.format(solution=T.SOLUTION)
-        procs = [subprocess.Popen([sys.executable, "-c", code, self.root, str(i), str(m), go],
-                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for i in range(n)]
+        procs = [
+            subprocess.Popen(
+                [sys.executable, "-c", code, self.root, str(i), str(m), go],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            for i in range(n)
+        ]
         time.sleep(0.3)
         open(go, "w").close()
         for p in procs:
@@ -95,13 +105,22 @@ class Processes(Check, unittest.TestCase):
     def test_lock_times_out_while_another_process_holds_it(self):
         st = S.Store(self.root)
         st.add({"kind": "fact", "slot": "a.b", "text": "x", "why": "y"})
-        holder = subprocess.Popen([sys.executable, "-c", textwrap.dedent("""
+        holder = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                textwrap.dedent("""
             import fcntl, os, sys, time
             fd = os.open(sys.argv[1], os.O_RDWR)
             fcntl.flock(fd, fcntl.LOCK_EX)
             print("held", flush=True)
             time.sleep(3)
-        """), st.lock_path], stdout=subprocess.PIPE, text=True)
+        """),
+                st.lock_path,
+            ],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
         try:
             self.assertEqual(holder.stdout.readline().strip(), "held")
             t0 = time.monotonic()
@@ -134,8 +153,14 @@ class Threads(Check, unittest.TestCase):
                 st = S.Store(self.root)
                 start.wait()
                 for k in range(m):
-                    st.add({"kind": "rule", "slot": "t%d.s%d" % (i, k), "text": "Thread %d rule %d" % (i, k),
-                            "why": "test"})
+                    st.add(
+                        {
+                            "kind": "rule",
+                            "slot": "t%d.s%d" % (i, k),
+                            "text": "Thread %d rule %d" % (i, k),
+                            "why": "test",
+                        }
+                    )
                     st.add({"kind": "rule", "slot": "shared.slot", "text": "Shared %d-%d" % (i, k), "why": "test"})
                     V.regenerate(st)
             except Exception as exc:  # pragma: no cover - reported below

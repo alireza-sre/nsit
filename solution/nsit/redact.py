@@ -14,6 +14,7 @@ from `.env*` files, in memory; the values are never kept.
 
 Standard library only; imports nothing from nsit.
 """
+
 import math
 import os
 import re
@@ -46,20 +47,61 @@ _AUTH = re.compile(r"((?:[Bb]earer|[Bb]asic|[Tt]oken)\s+)([A-Za-z0-9._~+/=-]{16,
 # NAME = value, NAME: value, "name": "value". The name decides whether the value is secret.
 _ASSIGN = re.compile(r"""(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_.-]*)(["']?\s*([=:])\s*)(["']?)([^\s"'`,;]+)""")
 # --password value / --token=value on a command line.
-_FLAG = re.compile(r"(--?(?:password|passwd|pass|token|secret|api-key|apikey|access-key|auth-token)(?:\s+|=))"
-                   r"""(["']?)([^\s"'`]+)""", re.I)
+_FLAG = re.compile(
+    r"(--?(?:password|passwd|pass|token|secret|api-key|apikey|access-key|auth-token)(?:\s+|=))"
+    r"""(["']?)([^\s"'`]+)""",
+    re.I,
+)
 # The words that make a nearby random string suspect.
-_WORD = re.compile(r"(?<![A-Za-z])(?:api[ _-]?key|keys?|tokens?|secrets?|passwords?|passwd|pwd|credentials?)(?![A-Za-z])",
-                   re.I)
+_WORD = re.compile(
+    r"(?<![A-Za-z])(?:api[ _-]?key|keys?|tokens?|secrets?|passwords?|passwd|pwd|credentials?)(?![A-Za-z])", re.I
+)
 _RANDOMISH = re.compile(r"[A-Za-z0-9+/_=-]{16,}")
 _LONG = re.compile(r"[A-Za-z0-9+/_=-]{32,}")
 _UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
-_SENSITIVE_PARTS = ("password", "passwd", "passphrase", "secret", "token", "apikey", "api_key", "api-key",
-                    "accesskey", "access_key", "access-key", "privatekey", "private_key", "private-key",
-                    "credential", "signingkey", "signing_key", "client_secret", "session_key")
-_PLAIN_KEYS = {"sort", "primary", "foreign", "cache", "dict", "map", "hash", "lookup", "index", "partition",
-               "group", "unique", "composite", "sort-by", "order", "row", "column", "idempotency", "dedupe"}
+_SENSITIVE_PARTS = (
+    "password",
+    "passwd",
+    "passphrase",
+    "secret",
+    "token",
+    "apikey",
+    "api_key",
+    "api-key",
+    "accesskey",
+    "access_key",
+    "access-key",
+    "privatekey",
+    "private_key",
+    "private-key",
+    "credential",
+    "signingkey",
+    "signing_key",
+    "client_secret",
+    "session_key",
+)
+_PLAIN_KEYS = {
+    "sort",
+    "primary",
+    "foreign",
+    "cache",
+    "dict",
+    "map",
+    "hash",
+    "lookup",
+    "index",
+    "partition",
+    "group",
+    "unique",
+    "composite",
+    "sort-by",
+    "order",
+    "row",
+    "column",
+    "idempotency",
+    "dedupe",
+}
 _REFERENCES = ("$", "%", "{", "<", "[", "(", "os.environ", "os.getenv", "process.env", "env.", "ENV[", "getenv")
 
 
@@ -111,25 +153,49 @@ def _random_token(tok, min_len):
 
 
 # Values that stand in for a secret rather than being one: PAYMENT_KEY=dummy, password: changeme.
-_PLACEHOLDER_VALUES = {"none", "null", "true", "false", "undefined", "nil", "dummy", "fake", "example", "sample",
-                       "placeholder", "changeme", "change-me", "change_me", "test", "testing", "redacted"}
+_PLACEHOLDER_VALUES = {
+    "none",
+    "null",
+    "true",
+    "false",
+    "undefined",
+    "nil",
+    "dummy",
+    "fake",
+    "example",
+    "sample",
+    "placeholder",
+    "changeme",
+    "change-me",
+    "change_me",
+    "test",
+    "testing",
+    "redacted",
+}
 # A value cut short in prose: "sk_live_…" or "ghp_..." names a kind of key, it doesn't hold one.
 _ELIDED = re.compile(r"[^\s]{0,12}(?:…|\.\.\.)")
 # A git or content hash named as one: "commit 6ab3…", "parent …", "sha256:…", "index 1a2b..3c4d".
-_HASH_BEFORE = re.compile(r"(?:\b(?:commit|tree|parent|object|blob|revision|rev|sha|sha1|sha256|sha512|digest|hash|"
-                          r"index)\b[\s:=]*|\.\.)$", re.I)
+_HASH_BEFORE = re.compile(
+    r"(?:\b(?:commit|tree|parent|object|blob|revision|rev|sha|sha1|sha256|sha512|digest|hash|"
+    r"index)\b[\s:=]*|\.\.)$",
+    re.I,
+)
 _HEX = re.compile(r"[0-9a-f]{7,128}")
 
 
 def _is_reference(value):
     """A value that points at the secret, or stands in for one, rather than holding it."""
-    return (value.startswith(_REFERENCES) or value.lower().strip("'\"") in _PLACEHOLDER_VALUES
-            or set(value) <= set("x*X") or bool(_ELIDED.fullmatch(value)))
+    return (
+        value.startswith(_REFERENCES)
+        or value.lower().strip("'\"") in _PLACEHOLDER_VALUES
+        or set(value) <= set("x*X")
+        or bool(_ELIDED.fullmatch(value))
+    )
 
 
 def _named_hash(text, start, token):
     """A lowercase hex token right after a word that names it a hash, such as git's `commit <sha>`."""
-    return bool(_HEX.fullmatch(token)) and bool(_HASH_BEFORE.search(text[max(0, start - 12):start]))
+    return bool(_HEX.fullmatch(token)) and bool(_HASH_BEFORE.search(text[max(0, start - 12) : start]))
 
 
 def _names_pattern(names):
@@ -157,6 +223,7 @@ def redact(text, names=()):
         if m.group(1)[0] in "Tt" and not _random_token(m.group(2), 16):
             return m.group(0)  # "Token rotation-policy-document" is prose; Bearer/Basic are always cut
         return m.group(1) + PLACEHOLDER
+
     out = _AUTH.sub(auth, out)
 
     if names:
@@ -164,8 +231,14 @@ def redact(text, names=()):
         if pat is None:
             pat = _NAMES_CACHE.setdefault(names, _names_pattern(names))
         if pat is not None:
-            out = pat.sub(lambda m: m.group(0) if m.group(4).startswith(PLACEHOLDER) or _is_reference(m.group(4))
-                          else m.group(1) + m.group(2) + m.group(3) + PLACEHOLDER, out)
+            out = pat.sub(
+                lambda m: (
+                    m.group(0)
+                    if m.group(4).startswith(PLACEHOLDER) or _is_reference(m.group(4))
+                    else m.group(1) + m.group(2) + m.group(3) + PLACEHOLDER
+                ),
+                out,
+            )
 
     # Assignments. A harmless one ("tasks:password=…") is passed over only up to its value, so a pair
     # inside the value is still looked at.
@@ -174,15 +247,19 @@ def redact(text, names=()):
         m = _ASSIGN.search(out, pos)
         if m is None:
             break
-        name, sep, op, quote, value = m.group(1), m.group(2), m.group(3), m.group(4), m.group(5)
-        secret = not (value.startswith(PLACEHOLDER) or _is_reference(value) or not _sensitive_name(name, names)
-                      or (op == ":" and not quote and not (len(value) >= 8 and _random_token(value, 8)))  # "Secret: keep it"
-                      or ((op == "=" or quote) and len(value) < 4))
+        name, op, quote, value = m.group(1), m.group(3), m.group(4), m.group(5)
+        secret = not (
+            value.startswith(PLACEHOLDER)
+            or _is_reference(value)
+            or not _sensitive_name(name, names)
+            or (op == ":" and not quote and not (len(value) >= 8 and _random_token(value, 8)))  # "Secret: keep it"
+            or ((op == "=" or quote) and len(value) < 4)
+        )
         if secret:
-            parts.append(out[pos:m.start(5)] + PLACEHOLDER)
+            parts.append(out[pos : m.start(5)] + PLACEHOLDER)
             pos = m.end()
         else:
-            parts.append(out[pos:m.start(5)])
+            parts.append(out[pos : m.start(5)])
             pos = m.start(5)
     out = "".join(parts) + out[pos:]
 
@@ -191,6 +268,7 @@ def redact(text, names=()):
         if value.startswith(PLACEHOLDER) or _is_reference(value) or len(value) < 4:
             return m.group(0)
         return m.group(1) + m.group(2) + PLACEHOLDER
+
     out = _FLAG.sub(flag, out)
 
     # Random-looking strings within a few words after key/token/secret/password.
@@ -208,8 +286,14 @@ def redact(text, names=()):
     out = _replace_spans(out, spans)
 
     # Any long random string, named or not.
-    out = _replace_spans(out, [t.span() for t in _LONG.finditer(out)
-                               if _random_token(t.group(0), 32) and not _named_hash(out, t.start(), t.group(0))])
+    out = _replace_spans(
+        out,
+        [
+            t.span()
+            for t in _LONG.finditer(out)
+            if _random_token(t.group(0), 32) and not _named_hash(out, t.start(), t.group(0))
+        ],
+    )
     return out
 
 

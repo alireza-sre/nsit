@@ -14,6 +14,7 @@
   scoped to its folder) and lists the hand-written lines Claude should remove with its Edit tool. nsit never edits
   the person's lines itself: the person sees every change as Claude's diff.
 """
+
 import json
 import os
 import re
@@ -38,16 +39,61 @@ _MISPLACED_PREFIX = re.compile(
 )
 _BACKTICK_SPAN = re.compile(r"`([^`\n]+)`")
 _BARE_PATH = re.compile(r"(?<![A-Za-z0-9_./:-])([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+/?)")
-_KNOWN_EXTS = frozenset({
-    ".py", ".sh", ".bash", ".zsh", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs",
-    ".go", ".rs", ".rb", ".java", ".kt", ".c", ".cc", ".cpp", ".h", ".hpp",
-    ".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".csv", ".sql", ".html", ".css",
-})
-_SKIP_WALK_DIRS = frozenset({".git", ".claude", "__pycache__", "node_modules", ".venv", "venv", ".tox",
-                             ".mypy_cache", "dist", "build", "target", ".next"})
+_KNOWN_EXTS = frozenset(
+    {
+        ".py",
+        ".sh",
+        ".bash",
+        ".zsh",
+        ".js",
+        ".jsx",
+        ".ts",
+        ".tsx",
+        ".mjs",
+        ".cjs",
+        ".go",
+        ".rs",
+        ".rb",
+        ".java",
+        ".kt",
+        ".c",
+        ".cc",
+        ".cpp",
+        ".h",
+        ".hpp",
+        ".md",
+        ".txt",
+        ".json",
+        ".yaml",
+        ".yml",
+        ".toml",
+        ".ini",
+        ".cfg",
+        ".csv",
+        ".sql",
+        ".html",
+        ".css",
+    }
+)
+_SKIP_WALK_DIRS = frozenset(
+    {
+        ".git",
+        ".claude",
+        "__pycache__",
+        "node_modules",
+        ".venv",
+        "venv",
+        ".tox",
+        ".mypy_cache",
+        "dist",
+        "build",
+        "target",
+        ".next",
+    }
+)
 _MAX_INDEX_FILES = 20000
-_INDEX_BUDGET_S = 0.5   # walking a huge tree for a moved file stops here
-GIT_BUDGET_S = 2.0      # all merged:/tag: checks of one hook call
+_INDEX_BUDGET_S = 0.5  # walking a huge tree for a moved file stops here
+GIT_BUDGET_S = 2.0  # all merged:/tag: checks of one hook call
 EDIT_IN_BRIEF_MAX = 900  # characters of old_string + new_string worth giving Claude verbatim
 _EXCEPTION_RE = re.compile(r"\b(?:still (?:holds|applies)|everywhere else|except(?:ion)?\b|other than)", re.I)
 
@@ -72,7 +118,7 @@ def default_branch(root, exclude_branch=""):
     r = _git(root, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"])
     if r is not None and r.returncode == 0:
         sym = r.stdout.strip()
-        short = sym[len("refs/remotes/origin/"):] if sym.startswith("refs/remotes/origin/") else sym.rsplit("/", 1)[-1]
+        short = sym[len("refs/remotes/origin/") :] if sym.startswith("refs/remotes/origin/") else sym.rsplit("/", 1)[-1]
         if short and short != exclude_branch:
             if _ref_sha(root, "refs/heads/" + short):
                 return "refs/heads/" + short, short
@@ -112,7 +158,9 @@ def eval_ends(root, ends_spec, today=None):
             return True, "tag:%s (tag %s exists)" % (arg, r.stdout.split()[0])
         return False, ""
     if kind == "merged":
-        branch_ref = next((ref for ref in ("refs/heads/" + arg, "refs/remotes/origin/" + arg) if _ref_sha(root, ref)), "")
+        branch_ref = next(
+            (ref for ref in ("refs/heads/" + arg, "refs/remotes/origin/" + arg) if _ref_sha(root, ref)), ""
+        )
         if not branch_ref:
             return False, ""
         def_ref, def_short = default_branch(root, exclude_branch=arg)
@@ -192,9 +240,9 @@ def check_record_anchors(root, rec, index=None):
 
 class CheckReport:
     def __init__(self):
-        self.ended = []        # [(rid, rec, reason)]
-        self.staled = []       # [(rid, rec, reason)]
-        self.notices = []      # lines for the person ("nsit: ended r… (…)")
+        self.ended = []  # [(rid, rec, reason)]
+        self.staled = []  # [(rid, rec, reason)]
+        self.notices = []  # lines for the person ("nsit: ended r… (…)")
         self.brief_lines = []  # facts for Claude
 
 
@@ -219,8 +267,13 @@ def run_checks(store, session_id="", only_files=False):
                 store.set(rid, {"status": "ended", "reason": reason}, session=session_id)
                 out.ended.append((rid, rec, reason))
                 out.notices.append(redact("nsit: ended %s (%s)" % (rid, reason), names))
-                out.brief_lines.append(redact("Project record %s ended (%s), so it no longer applies: %s"
-                                              % (rid, reason, rec.get("text", "")), names))
+                out.brief_lines.append(
+                    redact(
+                        "Project record %s ended (%s), so it no longer applies: %s"
+                        % (rid, reason, rec.get("text", "")),
+                        names,
+                    )
+                )
                 changed = True
                 continue
         if rec.get("anchors"):
@@ -230,9 +283,13 @@ def run_checks(store, session_id="", only_files=False):
                 store.set(rid, {"status": "stale", "reason": reason}, session=session_id)
                 out.staled.append((rid, rec, reason))
                 out.notices.append(redact("nsit: stale %s (%s)" % (rid, reason), names))
-                out.brief_lines.append(redact(
-                    "Project record %s is stale (%s): %s. Confirm or update it with `nsit remember` (same slot), "
-                    "or drop it with `nsit forget %s`." % (rid, reason, rec.get("text", ""), rid), names))
+                out.brief_lines.append(
+                    redact(
+                        "Project record %s is stale (%s): %s. Confirm or update it with `nsit remember` (same slot), "
+                        "or drop it with `nsit forget %s`." % (rid, reason, rec.get("text", ""), rid),
+                        names,
+                    )
+                )
                 changed = True
     if changed:
         regenerate(store)
@@ -330,8 +387,15 @@ def handwritten_claude_lines(root):
         m = _BULLET_LINE.match(ln.rstrip("\r\n"))
         if m:
             body = R.one_line(m.group(1))
-            items.append({"line_no": i + 1, "file": rel_file, "raw_line": ln.rstrip("\r\n").strip(),
-                          "body": body, "stems": R.content_stems(body)})
+            items.append(
+                {
+                    "line_no": i + 1,
+                    "file": rel_file,
+                    "raw_line": ln.rstrip("\r\n").strip(),
+                    "body": body,
+                    "stems": R.content_stems(body),
+                }
+            )
     return rel_file, items
 
 
@@ -350,15 +414,17 @@ def audit_claude_md(root, index=None):
             if not os.path.splitext(clean)[1] and not ref.endswith("/") and not os.path.isdir(os.path.join(root, top)):
                 continue  # not clearly a path in this project
             moved = find_moved_path(root, clean, index=index)
-            result["stale"].append({"item": it, "old_path": clean, "new_path": moved,
-                                    "kind": "moved" if moved else "missing"})
+            result["stale"].append(
+                {"item": it, "old_path": clean, "new_path": moved, "kind": "moved" if moved else "missing"}
+            )
 
     used = set()
     for i, a in enumerate(items):
         if i in used:
             continue
-        group = [a] + [b for j, b in enumerate(items[i + 1:], i + 1)
-                       if j not in used and R.near_duplicate(a["stems"], b["stems"])]
+        group = [a] + [
+            b for j, b in enumerate(items[i + 1 :], i + 1) if j not in used and R.near_duplicate(a["stems"], b["stems"])
+        ]
         if len(group) > 1:
             used.update(items.index(g) for g in group)
             result["duplicates"].append(group)
@@ -370,8 +436,9 @@ def audit_claude_md(root, index=None):
         folder, rest = m.group(1).strip().rstrip("/"), R.one_line(m.group(2))
         if not folder or ".." in folder.split("/") or not os.path.isdir(os.path.join(root, folder)):
             continue
-        result["misplaced"].append({"item": it, "folder": folder + "/", "scope_glob": folder + "/**",
-                                    "rule_text": rest[:1].upper() + rest[1:]})
+        result["misplaced"].append(
+            {"item": it, "folder": folder + "/", "scope_glob": folder + "/**", "rule_text": rest[:1].upper() + rest[1:]}
+        )
     return result
 
 
@@ -400,7 +467,7 @@ def _line_author(root, rel_file, line_no):
         return ""
     for ln in r.stdout.splitlines():
         if ln.startswith("author "):
-            name = ln[len("author "):].strip()
+            name = ln[len("author ") :].strip()
             return "" if name == "Not Committed Yet" else name
     return ""
 
@@ -410,9 +477,14 @@ def stale_brief(rep, names=(), skip=(), limit=5):
     out = []
     for r in rep.live():
         if r.get("status") == "stale" and r["id"] not in set(skip):
-            out.append(redact("Project record %s is stale (%s): %s. Don't follow it as written; confirm or update "
-                              "it with `nsit remember` (same slot), or drop it with `nsit forget %s`."
-                              % (r["id"], R.one_line(r.get("reason") or "stale"), r.get("text", ""), r["id"]), names))
+            out.append(
+                redact(
+                    "Project record %s is stale (%s): %s. Don't follow it as written; confirm or update "
+                    "it with `nsit remember` (same slot), or drop it with `nsit forget %s`."
+                    % (r["id"], R.one_line(r.get("reason") or "stale"), r.get("text", ""), r["id"]),
+                    names,
+                )
+            )
     return out[:limit]
 
 
@@ -448,8 +520,9 @@ def housekeep(store, session_id=""):
     def adopt(fields, items, note):
         if any(R.one_line(it["raw_line"]) in adopted_at for it in items):
             return
-        fields = dict(fields, origin="adopted", kind="rule", why=R.NOT_STATED,
-                      location="%s:%s" % (rel_file, items[0]["raw_line"]))
+        fields = dict(
+            fields, origin="adopted", kind="rule", why=R.NOT_STATED, location="%s:%s" % (rel_file, items[0]["raw_line"])
+        )
         guard = adopted_guard(items[0]["raw_line"], store.root)
         if guard:  # a "never edit <path>" line keeps being enforced once nsit carries it
             fields["guard"] = guard
@@ -466,17 +539,26 @@ def housekeep(store, session_id=""):
 
     for group in audit["duplicates"]:
         done_lines.update(it["line_no"] for it in group)
-        adopt({"slot": "conventions." + _slug(group[0]["body"]), "text": group[0]["body"]}, group,
-              "merged %d duplicate lines into %%s" % len(group))
+        adopt(
+            {"slot": "conventions." + _slug(group[0]["body"]), "text": group[0]["body"]},
+            group,
+            "merged %d duplicate lines into %%s" % len(group),
+        )
     for mp in audit["misplaced"]:
         it = mp["item"]
         if it["line_no"] in done_lines:
             continue
         done_lines.add(it["line_no"])
         area = re.sub(r"[^a-z0-9]+", "-", mp["folder"].rstrip("/").rsplit("/", 1)[-1].lower()).strip("-") or "folder"
-        adopt({"slot": "%s.%s" % (area, _slug(mp["rule_text"])), "text": mp["rule_text"],
-               "scope": ["paths:" + mp["scope_glob"]]}, [it],
-              "moved the %s rule to its folder (%%s)" % mp["folder"])
+        adopt(
+            {
+                "slot": "%s.%s" % (area, _slug(mp["rule_text"])),
+                "text": mp["rule_text"],
+                "scope": ["paths:" + mp["scope_glob"]],
+            },
+            [it],
+            "moved the %s rule to its folder (%%s)" % mp["folder"],
+        )
     flags = []
     for st in audit["stale"]:
         it = st["item"]
@@ -486,9 +568,15 @@ def housekeep(store, session_id=""):
         if it["line_no"] in done_lines:
             continue
         done_lines.add(it["line_no"])
-        adopt({"slot": "conventions." + _slug(it["body"].replace(st["old_path"], "")),
-               "text": it["body"].replace(st["old_path"], st["new_path"]), "anchors": [st["new_path"]]}, [it],
-              "%s moved to %s (%%s)" % (st["old_path"], st["new_path"]))
+        adopt(
+            {
+                "slot": "conventions." + _slug(it["body"].replace(st["old_path"], "")),
+                "text": it["body"].replace(st["old_path"], st["new_path"]),
+                "anchors": [st["new_path"]],
+            },
+            [it],
+            "%s moved to %s (%%s)" % (st["old_path"], st["new_path"]),
+        )
     if notes:
         regenerate(store)
         rep = store.replay()
@@ -500,8 +588,9 @@ def housekeep(store, session_id=""):
         for it in audit["lines"]:
             rec = adopted_at.get(R.one_line(it["raw_line"]))
             if rec is None:
-                rec = next((r for r in active_adopted
-                            if R.near_duplicate(it["stems"], R.content_stems(r.get("text")))), None)
+                rec = next(
+                    (r for r in active_adopted if R.near_duplicate(it["stems"], R.content_stems(r.get("text")))), None
+                )
             if rec is None:
                 continue
             cur = rep.get(rec["id"]) or rec
@@ -523,34 +612,49 @@ def housekeep(store, session_id=""):
         kept = {}
         for _it, why in remove:
             kept.setdefault(why, None)
-        head = ("Project memory (nsit): %d hand-written line%s of %s %s now kept by nsit (%s). Alongside the "
-                "person's task, remove %s with your Edit tool (Read %s first), changing nothing else; other lines "
-                "and any <!-- DO NOT EDIT --> region stay byte-identical." % (
-                    len(remove), "" if len(remove) == 1 else "s", rel_file, "is" if len(remove) == 1 else "are",
-                    "; ".join(kept), "it" if len(remove) == 1 else "them", rel_file))
+        head = (
+            "Project memory (nsit): %d hand-written line%s of %s %s now kept by nsit (%s). Alongside the "
+            "person's task, remove %s with your Edit tool (Read %s first), changing nothing else; other lines "
+            "and any <!-- DO NOT EDIT --> region stay byte-identical."
+            % (
+                len(remove),
+                "" if len(remove) == 1 else "s",
+                rel_file,
+                "is" if len(remove) == 1 else "are",
+                "; ".join(kept),
+                "it" if len(remove) == 1 else "them",
+                rel_file,
+            )
+        )
         edit = removal_edit(store.root, [it["line_no"] for it, _why in remove])
         if edit is not None and len(edit[0]) + len(edit[1]) <= EDIT_IN_BRIEF_MAX:
-            brief.append(head + " One Edit does it:\nold_string:\n````\n%s\n````\nnew_string:\n````\n%s\n````"
-                         % edit)
+            brief.append(head + " One Edit does it:\nold_string:\n````\n%s\n````\nnew_string:\n````\n%s\n````" % edit)
         else:
             brief.append(head + " The lines:")
             brief += ["- line %d: %s" % (it["line_no"], it["raw_line"]) for it, _why in remove]
     for st in flags:
-        brief.append("Project memory (nsit): %s line %d names %s, which exists nowhere in the project. Don't "
-                     "follow that line; tell the person and ask whether to fix or drop it."
-                     % (rel_file, st["item"]["line_no"], st["old_path"]))
+        brief.append(
+            "Project memory (nsit): %s line %d names %s, which exists nowhere in the project. Don't "
+            "follow that line; tell the person and ask whether to fix or drop it."
+            % (rel_file, st["item"]["line_no"], st["old_path"])
+        )
     if notes:
         notices.append("nsit: tidied %s: %s; asked Claude to remove the old lines" % (rel_file, "; ".join(notes)))
     elif remove:
-        notices.append("nsit: %d hand-written line%s of %s %s kept by nsit; asked Claude to remove them" % (
-            len(remove), "" if len(remove) == 1 else "s", rel_file, "is" if len(remove) == 1 else "are"))
+        notices.append(
+            "nsit: %d hand-written line%s of %s %s kept by nsit; asked Claude to remove them"
+            % (len(remove), "" if len(remove) == 1 else "s", rel_file, "is" if len(remove) == 1 else "are")
+        )
     stale_moved = [s for s in audit["stale"] if s["kind"] == "moved"]
     if stale_moved and not notes:
-        notices.append("nsit: %s names %s" % (rel_file, ", ".join(
-            "%s (moved to %s)" % (s["old_path"], s["new_path"]) for s in stale_moved)))
+        notices.append(
+            "nsit: %s names %s"
+            % (rel_file, ", ".join("%s (moved to %s)" % (s["old_path"], s["new_path"]) for s in stale_moved))
+        )
     if flags:
-        notices.append("nsit: %s names %s, which doesn't exist" % (
-            rel_file, ", ".join(sorted({s["old_path"] for s in flags}))))
+        notices.append(
+            "nsit: %s names %s, which doesn't exist" % (rel_file, ", ".join(sorted({s["old_path"] for s in flags})))
+        )
     names = store.names
     return [redact(b, names) for b in brief], [redact(n, names) for n in notices]
 
@@ -567,12 +671,15 @@ def find_overlapping_handwritten(root, text, rep=None, min_shared=2):
     hits = []
     for it in items:
         if R.one_line(it["raw_line"]) in adopted_at or any(
-                R.near_duplicate(it["stems"], R.content_stems(r.get("text"))) for r in active_adopted):
+            R.near_duplicate(it["stems"], R.content_stems(r.get("text"))) for r in active_adopted
+        ):
             continue
         shared = q & it["stems"]
-        named = any(re.search(r"\b%s\b" % re.escape(m.group(1).strip().lower()), low)
-                    for m in _BACKTICK_SPAN.finditer(it["body"])
-                    if len(m.group(1).strip()) >= 3 and "/" not in m.group(1))
+        named = any(
+            re.search(r"\b%s\b" % re.escape(m.group(1).strip().lower()), low)
+            for m in _BACKTICK_SPAN.finditer(it["body"])
+            if len(m.group(1).strip()) >= 3 and "/" not in m.group(1)
+        )
         if len(shared) >= min_shared or (named and shared):
             hits.append(it)
     return hits
@@ -597,8 +704,15 @@ def is_exception(text):
 
 def audit_store(store):
     """Everything `nsit audit` reports (DESIGN.md section 11)."""
-    info = {"claude_md": audit_claude_md(store.root), "stale_records": [], "overlapping_records": [],
-            "overflow": {}, "over_soft": [], "never_loaded_rules": [], "secret_lines": []}
+    info = {
+        "claude_md": audit_claude_md(store.root),
+        "stale_records": [],
+        "overlapping_records": [],
+        "overflow": {},
+        "over_soft": [],
+        "never_loaded_rules": [],
+        "secret_lines": [],
+    }
     if not store.exists():
         return info
     rep, names, index = store.replay(), store.names, _Index(store.root)
@@ -612,7 +726,7 @@ def audit_store(store):
     active = rep.active()
     for i, a in enumerate(active):
         sa = R.content_stems(a.get("text"))
-        for b in active[i + 1:]:
+        for b in active[i + 1 :]:
             if a.get("overrides") == b["id"] or b.get("overrides") == a["id"]:
                 continue
             shared = sa & R.content_stems(b.get("text"))
@@ -633,6 +747,7 @@ def audit_store(store):
     except (OSError, ValueError):
         loads = {}
     info["never_loaded_rules"] = [".claude/rules/" + fn for fn in sorted(files) if fn not in (loads or {})]
-    info["secret_lines"] = [n for n, line in enumerate(store.read_lines(), 1)
-                            if line.strip() and looks_secret(line, names)]
+    info["secret_lines"] = [
+        n for n, line in enumerate(store.read_lines(), 1) if line.strip() and looks_secret(line, names)
+    ]
     return info

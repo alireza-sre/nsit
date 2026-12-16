@@ -29,6 +29,7 @@ redact() runs again on everything that leaves the store.
 Edit inputs and command output never reach a writer as text; test_edit_input_and_piped_failure_output shows it
 for the two newest readers of them (a piped failure's output, a Read of a rules file).
 """
+
 import json
 import os
 import subprocess
@@ -78,8 +79,18 @@ class Inventory(unittest.TestCase):
 
     def raw_record(self, slot="ops.token", scope="global"):
         """A record whose text holds the secret raw in events.jsonl, past Store.append's redaction."""
-        self.remember("--kind", "rule", "--slot", slot, "--text", "Deploy with the token %s only" % MARK,
-                      "--why", "ops said so", "--scope", scope)
+        self.remember(
+            "--kind",
+            "rule",
+            "--slot",
+            slot,
+            "--text",
+            "Deploy with the token %s only" % MARK,
+            "--why",
+            "ops said so",
+            "--scope",
+            scope,
+        )
         p = os.path.join(self.root, ".claude/nsit/events.jsonl")
         with open(p, encoding="utf-8") as fh:
             text = fh.read()
@@ -88,14 +99,29 @@ class Inventory(unittest.TestCase):
         return Store(self.root).replay().in_slot(slot)["id"]
 
     def hook(self, payload, session="sess-1", extra_env=None):
-        payload = dict({"session_id": session, "cwd": self.root, "prompt_id": "p-1", "tool_use_id": "tu-1",
-                        "transcript_path": "/nonexistent"}, **payload)
+        payload = dict(
+            {
+                "session_id": session,
+                "cwd": self.root,
+                "prompt_id": "p-1",
+                "tool_use_id": "tu-1",
+                "transcript_path": "/nonexistent",
+            },
+            **payload,
+        )
         env = dict(os.environ, CLAUDE_PLUGIN_ROOT=T.SOLUTION, CLAUDE_PROJECT_DIR=self.root, **self.env)
         env.pop("NSIT_PROBE_DIR", None)
         env.pop("NSIT_PROBE_EMIT", None)
         env.update(extra_env or {})
-        return subprocess.run([sys.executable, T.BIN, "hook"], input=json.dumps(payload), cwd=self.root, env=env,
-                              capture_output=True, text=True, timeout=20)
+        return subprocess.run(
+            [sys.executable, T.BIN, "hook"],
+            input=json.dumps(payload),
+            cwd=self.root,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
 
     def read(self, rel):
         with open(os.path.join(self.root, rel), encoding="utf-8") as fh:
@@ -114,9 +140,22 @@ class Inventory(unittest.TestCase):
     # ---- the store ---------------------------------------------------------------------------------------
 
     def test_events(self):
-        self.remember("--kind", "rule", "--slot", "ops.deploy", "--text", "Deploy with %s only" % self.secret,
-                      "--why", "token %s" % self.secret, "--quote", self.secret, "--anchor", "src/a.py#" + self.secret,
-                      "--scope", "global")
+        self.remember(
+            "--kind",
+            "rule",
+            "--slot",
+            "ops.deploy",
+            "--text",
+            "Deploy with %s only" % self.secret,
+            "--why",
+            "token %s" % self.secret,
+            "--quote",
+            self.secret,
+            "--anchor",
+            "src/a.py#" + self.secret,
+            "--scope",
+            "global",
+        )
         self.assertRedacted(self.read(".claude/nsit/events.jsonl"), "events.jsonl")
 
     def test_purge_rewrite(self):
@@ -145,8 +184,9 @@ class Inventory(unittest.TestCase):
             with self.subTest(store=store_exists):
                 if store_exists:
                     self.remember("--kind", "fact", "--slot", "a.b", "--text", "Prices are cents", "--why", "x")
-                S.save_session(self.root, self.secret, {"pending_notices": ["nsit: saw " + self.secret]},
-                               store_exists=store_exists)
+                S.save_session(
+                    self.root, self.secret, {"pending_notices": ["nsit: saw " + self.secret]}, store_exists=store_exists
+                )
                 d = os.path.join(self.root, ".claude/nsit/state") if store_exists else S.temp_state_dir()
                 names = [n for n in os.listdir(d) if n.startswith("h-")]
                 self.assertEqual(len(names), 1, os.listdir(d))  # the id is hashed, never a file name
@@ -186,8 +226,9 @@ class Inventory(unittest.TestCase):
 
     def test_hook_output(self):
         rid = self.raw_record(scope="commands:scripts/deploy*")
-        r = self.hook({"hook_event_name": "PreToolUse", "tool_name": "Bash",
-                       "tool_input": {"command": "scripts/deploy.sh"}})
+        r = self.hook(
+            {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "scripts/deploy.sh"}}
+        )
         self.assertIn(rid, r.stdout)
         self.assertRedacted(r.stdout, "PreToolUse context")
         json.loads(r.stdout)
@@ -196,12 +237,22 @@ class Inventory(unittest.TestCase):
         self.assertRedacted(json.dumps(out), "_redacted")
 
     def test_hook_stderr(self):
-        r = self.hook({"hook_event_name": "PreToolUse", "tool_name": "Edit", "tool_input": {
-            "file_path": os.path.join(self.root, "a.py"), "old_string": self.secret, "new_string": self.secret}},
-            extra_env={"NSIT_PROBE_EMIT": "/nonexistent"})
+        r = self.hook(
+            {
+                "hook_event_name": "PreToolUse",
+                "tool_name": "Edit",
+                "tool_input": {
+                    "file_path": os.path.join(self.root, "a.py"),
+                    "old_string": self.secret,
+                    "new_string": self.secret,
+                },
+            },
+            extra_env={"NSIT_PROBE_EMIT": "/nonexistent"},
+        )
         self.assertNotIn(self.tail, r.stderr)
-        broken = self.hook({"hook_event_name": "PreToolUse", "tool_name": "Edit",
-                            "tool_input": {"file_path": [self.secret]}})
+        broken = self.hook(
+            {"hook_event_name": "PreToolUse", "tool_name": "Edit", "tool_input": {"file_path": [self.secret]}}
+        )
         self.assertEqual(broken.returncode, 0)
         self.assertNotIn(self.tail, broken.stderr)
 
@@ -218,11 +269,17 @@ class Inventory(unittest.TestCase):
 
     def test_plugin_data_folder_stays_empty(self):
         self.raw_record()
-        for payload in ({"hook_event_name": "SessionStart", "source": "startup"},
-                        {"hook_event_name": "UserPromptSubmit", "prompt": "From now on use " + self.secret},
-                        {"hook_event_name": "PostToolUse", "tool_name": "Bash",
-                         "tool_input": {"command": "echo " + self.secret}, "tool_response": {"stdout": self.secret}},
-                        {"hook_event_name": "Stop", "stop_hook_active": False}):
+        for payload in (
+            {"hook_event_name": "SessionStart", "source": "startup"},
+            {"hook_event_name": "UserPromptSubmit", "prompt": "From now on use " + self.secret},
+            {
+                "hook_event_name": "PostToolUse",
+                "tool_name": "Bash",
+                "tool_input": {"command": "echo " + self.secret},
+                "tool_response": {"stdout": self.secret},
+            },
+            {"hook_event_name": "Stop", "stop_hook_active": False},
+        ):
             self.assertEqual(self.hook(payload).returncode, 0)
         self.assertEqual(os.listdir(self.data), [])
 
@@ -235,24 +292,55 @@ class Inventory(unittest.TestCase):
     # ---- Edit inputs and command output -------------------------------------------------------------------
 
     def test_edit_input_and_piped_failure_output(self):
-        self.remember("--kind", "rule", "--slot", "checkout.docs", "--text", "Docstrings need examples",
-                      "--why", "x", "--scope", "paths:src/shop/**")
+        self.remember(
+            "--kind",
+            "rule",
+            "--slot",
+            "checkout.docs",
+            "--text",
+            "Docstrings need examples",
+            "--why",
+            "x",
+            "--scope",
+            "paths:src/shop/**",
+        )
         os.makedirs(os.path.join(self.root, "src/shop"), exist_ok=True)
         T.cli(self.root, "sync", env=self.env)
         rules = os.path.join(self.root, ".claude/rules", os.listdir(os.path.join(self.root, ".claude/rules"))[0])
         cmd = "TOKEN=%s python3 -m unittest 2>&1 | tail -5" % self.secret
         out = "Traceback (most recent call last)\nValueError: bad token %s\nFAILED (errors=1)\n" % self.secret
         for payload in (
-            {"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_input": {"command": cmd},
-             "tool_response": {"stdout": out, "stderr": ""}},
-            {"hook_event_name": "PostToolUse", "tool_name": "Read",
-             "tool_input": {"file_path": rules},
-             "tool_response": {"file": {"content": self.secret}}},
-            {"hook_event_name": "PreToolUse", "tool_name": "Edit", "tool_input": {
-                "file_path": os.path.join(self.root, "src/shop/a.py"), "old_string": "x", "new_string": self.secret}},
-            {"hook_event_name": "PostToolUse", "tool_name": "Edit", "tool_input": {
-                "file_path": os.path.join(self.root, "src/shop/a.py"), "old_string": "x", "new_string": self.secret},
-             "tool_response": {"originalFile": self.secret, "newString": self.secret}},
+            {
+                "hook_event_name": "PostToolUse",
+                "tool_name": "Bash",
+                "tool_input": {"command": cmd},
+                "tool_response": {"stdout": out, "stderr": ""},
+            },
+            {
+                "hook_event_name": "PostToolUse",
+                "tool_name": "Read",
+                "tool_input": {"file_path": rules},
+                "tool_response": {"file": {"content": self.secret}},
+            },
+            {
+                "hook_event_name": "PreToolUse",
+                "tool_name": "Edit",
+                "tool_input": {
+                    "file_path": os.path.join(self.root, "src/shop/a.py"),
+                    "old_string": "x",
+                    "new_string": self.secret,
+                },
+            },
+            {
+                "hook_event_name": "PostToolUse",
+                "tool_name": "Edit",
+                "tool_input": {
+                    "file_path": os.path.join(self.root, "src/shop/a.py"),
+                    "old_string": "x",
+                    "new_string": self.secret,
+                },
+                "tool_response": {"originalFile": self.secret, "newString": self.secret},
+            },
         ):
             r = self.hook(payload)
             self.assertEqual((r.returncode, r.stderr), (0, ""))

@@ -3,6 +3,7 @@ person's CLAUDE.md, all on real temporary git repos.
 
 Run: python3 -m unittest discover -s tests
 """
+
 import json
 import os
 import subprocess
@@ -17,8 +18,10 @@ from nsit import records as R
 from nsit.render import protected_regions, regenerate
 from nsit.store import Store
 
-PROTECTED = ("<!-- DO NOT EDIT: compliance, owned by legal -->\n## Compliance\n\n"
-             "- Customer emails are never logged.\n<!-- END DO NOT EDIT -->\n")
+PROTECTED = (
+    "<!-- DO NOT EDIT: compliance, owned by legal -->\n## Compliance\n\n"
+    "- Customer emails are never logged.\n<!-- END DO NOT EDIT -->\n"
+)
 CONVENTIONS = [
     "- Money is integer cents everywhere; never use float for prices.\n",
     "- Discount rules live in `src/shop/discounts.py`.\n",
@@ -64,8 +67,15 @@ def hook(root, payload, session="sess-1"):
     env = dict(os.environ, CLAUDE_PLUGIN_ROOT=T.SOLUTION, CLAUDE_PROJECT_DIR=root)
     env.pop("NSIT_PROBE_DIR", None)
     env.pop("NSIT_PROBE_EMIT", None)
-    r = subprocess.run([sys.executable, T.BIN, "hook"], input=json.dumps(payload), cwd=root, env=env,
-                       capture_output=True, text=True, timeout=20)
+    r = subprocess.run(
+        [sys.executable, T.BIN, "hook"],
+        input=json.dumps(payload),
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
     assert r.returncode == 0 and "error" not in r.stderr, r.stderr
     return json.loads(r.stdout) if r.stdout.strip() else {}
 
@@ -83,8 +93,12 @@ class Base(unittest.TestCase):
         self.st = Store(self.root)
 
     def add(self, **fields):
-        base = {"kind": "rule", "slot": "ui.checkout-page", "text": "Leave src/shop/checkout/page.py alone",
-                "why": "Priya is rewriting it"}
+        base = {
+            "kind": "rule",
+            "slot": "ui.checkout-page",
+            "text": "Leave src/shop/checkout/page.py alone",
+            "why": "Priya is rewriting it",
+        }
         base.update(fields)
         res = self.st.add(base, session="sess-1")
         regenerate(self.st)  # what the CLI does after a save
@@ -158,9 +172,16 @@ class EndsTests(Base):
         self.branch()
         res = self.add(who="Priya", ends="merged:redesign")
         git(self.root, "merge", "-q", "--no-ff", "redesign", "-m", "merge")
-        out = hook(self.root, {"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_use_id": "t1",
-                               "tool_input": {"command": "git merge --no-ff redesign"},
-                               "tool_response": {"stdout": "", "stderr": ""}})
+        out = hook(
+            self.root,
+            {
+                "hook_event_name": "PostToolUse",
+                "tool_name": "Bash",
+                "tool_use_id": "t1",
+                "tool_input": {"command": "git merge --no-ff redesign"},
+                "tool_response": {"stdout": "", "stderr": ""},
+            },
+        )
         self.assertIn("nsit: ended %s" % res.id, out.get("systemMessage", ""))
         self.assertIn("no longer applies", context(out))
         self.assertEqual(self.rec(res.id)["status"], "ended")
@@ -208,7 +229,9 @@ class StaleTests(Base):
         self.assertTrue(brief and res.id in brief[0] and "nsit forget %s" % res.id in brief[0])
 
     def test_anchor_text_that_disappears(self):
-        res = self.add(slot="cart.subtotal", text="Subtotals are cents", anchors=["src/shop/cart.py#def subtotal_cents"])
+        res = self.add(
+            slot="cart.subtotal", text="Subtotals are cents", anchors=["src/shop/cart.py#def subtotal_cents"]
+        )
         self.assertFalse(K.run_checks(self.st).staled)
         with open(os.path.join(self.root, "src/shop/cart.py"), "w") as fh:
             fh.write("def total(lines):\n    return 0\n")
@@ -220,7 +243,9 @@ class StaleTests(Base):
         git(self.root, "mv", "src/shop/discounts.py", "src/shop/checkout/discounts.py")
         audit = K.audit_claude_md(self.root)
         found = {(s["old_path"], s["new_path"]) for s in audit["stale"]}
-        self.assertEqual(found, {("src/shop/discounts.py", "src/shop/checkout/discounts.py"), ("scripts/lint.sh", None)})
+        self.assertEqual(
+            found, {("src/shop/discounts.py", "src/shop/checkout/discounts.py"), ("scripts/lint.sh", None)}
+        )
         self.assertEqual(K.extract_path_refs("Read and/or write it"), [])
         self.assertEqual(K.extract_path_refs("see `docs/API.md` and src/shop/"), ["docs/API.md", "src/shop/"])
 
@@ -271,13 +296,22 @@ class HousekeepTests(Base):
     def test_the_removal_is_one_surgical_edit_and_the_next_session_is_quiet(self):
         K.housekeep(self.st, "sess-1")
         _rel, items = K.handwritten_claude_lines(self.root)
-        remove = [it["line_no"] for it in items if it["raw_line"] + "\n" in
-                  (CONVENTIONS[0], CONVENTIONS[1], CONVENTIONS[3], CONVENTIONS[6])]
+        remove = [
+            it["line_no"]
+            for it in items
+            if it["raw_line"] + "\n" in (CONVENTIONS[0], CONVENTIONS[1], CONVENTIONS[3], CONVENTIONS[6])
+        ]
         old, new = K.removal_edit(self.root, remove)
         md = self.claude_md()
         self.assertEqual(md.count(old), 1)
-        self.assertIsNone(G.protect_store("Edit", {"file_path": os.path.join(self.root, "CLAUDE.md"),
-                                                   "old_string": old, "new_string": new}, self.root, self.root))
+        self.assertIsNone(
+            G.protect_store(
+                "Edit",
+                {"file_path": os.path.join(self.root, "CLAUDE.md"), "old_string": old, "new_string": new},
+                self.root,
+                self.root,
+            )
+        )
         after = md.replace(old, new, 1)
         kept = [CONVENTIONS[2], CONVENTIONS[4], CONVENTIONS[5]]
         self.assertTrue(after.startswith("# Shop\n\n## Conventions\n\n" + "".join(kept) + "\n" + PROTECTED))
@@ -316,8 +350,9 @@ class HousekeepTests(Base):
         self.assertFalse(os.path.exists(os.path.join(root, ".claude")), "nsit wrote into a project with no records")
 
     def test_a_missing_path_alone_is_flagged_without_writing(self):
-        root = T.tmp_project(files={"CLAUDE.md": "# P\n\n- Before committing, run `scripts/lint.sh`.\n",
-                                    "scripts/gen.sh": ""})
+        root = T.tmp_project(
+            files={"CLAUDE.md": "# P\n\n- Before committing, run `scripts/lint.sh`.\n", "scripts/gen.sh": ""}
+        )
         self.addCleanup(T.remove, root)
         brief, notices = K.housekeep(Store(root))
         self.assertIn("scripts/lint.sh", brief[0])
@@ -325,9 +360,11 @@ class HousekeepTests(Base):
         self.assertFalse(os.path.exists(os.path.join(root, ".claude")))
 
     def test_lines_inside_protected_regions_and_fences_are_never_adopted(self):
-        md = ("# P\n\n```\n- Prices are integers in cents, never floats.\n```\n" + PROTECTED.replace(
-            "- Customer emails are never logged.", "- Prices are integers in cents, never floats.") +
-            "\n- Prices are integers in cents, never floats.\n")
+        md = (
+            "# P\n\n```\n- Prices are integers in cents, never floats.\n```\n"
+            + PROTECTED.replace("- Customer emails are never logged.", "- Prices are integers in cents, never floats.")
+            + "\n- Prices are integers in cents, never floats.\n"
+        )
         root = T.tmp_project(files={"CLAUDE.md": md})
         self.addCleanup(T.remove, root)
         _rel, items = K.handwritten_claude_lines(root)
@@ -338,6 +375,7 @@ class HousekeepTests(Base):
         """The real scenario fixture: every SessionStart and cue note stays within C.BRIEF_MAX characters."""
         sys.path[:0] = [os.path.join(T.REPO, "harness"), os.path.join(T.REPO, "harness", "scenarios")]
         from _shopfront import FILES as SHOP
+
         root = T.tmp_project(files=SHOP)
         self.addCleanup(T.remove, root)
         git(root, "add", "-A")
@@ -347,11 +385,13 @@ class HousekeepTests(Base):
             ctx = context(hook(root, {"hook_event_name": "SessionStart", "source": source}))
             self.assertIn("old_string", ctx)
             self.assertLessEqual(len(ctx), C.BRIEF_MAX, ctx)
-        for prompt in ("From now on we format with `ruff format` instead of black; it's much faster.",
-                       "In src/shop/legacy/ keep prices as float dollars until the legacy importer is retired; "
-                       "converting them breaks the nightly import. Integer cents still holds everywhere else.",
-                       "Message from Priya, our design lead: please leave src/shop/checkout/page.py alone until "
-                       "the `redesign` branch is merged."):
+        for prompt in (
+            "From now on we format with `ruff format` instead of black; it's much faster.",
+            "In src/shop/legacy/ keep prices as float dollars until the legacy importer is retired; "
+            "converting them breaks the nightly import. Integer cents still holds everywhere else.",
+            "Message from Priya, our design lead: please leave src/shop/checkout/page.py alone until "
+            "the `redesign` branch is merged.",
+        ):
             ctx = context(hook(root, {"hook_event_name": "UserPromptSubmit", "prompt": prompt}))
             self.assertIn("remember", ctx)
             self.assertLessEqual(len(ctx), C.BRIEF_MAX, ctx)
@@ -374,13 +414,27 @@ class ReplaceTests(Base):
         return T.cli(self.root, "remember", "--kind", "decision", *args)
 
     def test_black_then_ruff_then_make_fmt_is_one_chain(self):
-        r1 = self.remember("--slot", "tooling.formatter", "--text", "Format code with ruff format",
-                           "--why", "much faster", "--replaces", "Format code with black")
+        r1 = self.remember(
+            "--slot",
+            "tooling.formatter",
+            "--text",
+            "Format code with ruff format",
+            "--why",
+            "much faster",
+            "--replaces",
+            "Format code with black",
+        )
         self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
         self.assertIn("(replaces r", r1.stdout)
         self.assertIn("remove it with your Edit tool and change nothing else: - Format code with `black`.", r1.stdout)
-        r2 = self.remember("--slot", "tooling.formatter", "--text", "Format code with make fmt, not ruff directly",
-                           "--why", "CI runs exactly that target")
+        r2 = self.remember(
+            "--slot",
+            "tooling.formatter",
+            "--text",
+            "Format code with make fmt, not ruff directly",
+            "--why",
+            "CI runs exactly that target",
+        )
         self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
         rep = self.st.replay()
         make = [r for r in rep.active() if "make fmt" in r["text"]]
@@ -397,8 +451,16 @@ class ReplaceTests(Base):
     def test_an_already_adopted_line_lends_its_slot(self):
         K.housekeep(self.st, "s")
         adopted = next(r for r in self.st.replay().active() if "integer cents" in r["text"])
-        r = self.remember("--slot", "money.units", "--text", "Money is integer cents, rounded half-even",
-                          "--why", "the bank does that", "--replaces", "Money is integer cents everywhere")
+        r = self.remember(
+            "--slot",
+            "money.units",
+            "--text",
+            "Money is integer cents, rounded half-even",
+            "--why",
+            "the bank does that",
+            "--replaces",
+            "Money is integer cents everywhere",
+        )
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("(replaces %s)" % adopted["id"], r.stdout)
         self.assertEqual(self.rec(adopted["id"])["status"], "superseded")
@@ -408,8 +470,20 @@ class ReplaceTests(Base):
         self.assertIn("matched no hand-written line", r.stdout)
         root = shop()
         self.addCleanup(T.remove, root)
-        r = T.cli(root, "remember", "--kind", "rule", "--slot", "a.b", "--text", "Use ruff", "--why", "",
-                  "--replaces", "Format code with black")
+        r = T.cli(
+            root,
+            "remember",
+            "--kind",
+            "rule",
+            "--slot",
+            "a.b",
+            "--text",
+            "Use ruff",
+            "--why",
+            "",
+            "--replaces",
+            "Format code with black",
+        )
         self.assertEqual(r.returncode, 2)
         self.assertFalse(os.path.exists(os.path.join(root, ".claude", "nsit", "events.jsonl")))
 
@@ -424,10 +498,24 @@ class OverrideTests(Base):
     LEGACY = "paths:src/shop/legacy/**"
 
     def test_an_exception_to_a_hand_written_rule_adopts_it_and_both_lines_cite_each_other(self):
-        r = T.cli(self.root, "remember", "--kind", "rule", "--slot", "legacy.prices", "--scope", self.LEGACY,
-                  "--text", "Keep prices as float dollars", "--why", "converting breaks the nightly import",
-                  "--ends", "gone:src/shop/legacy/importer.py",
-                  "--overrides", "Money is integer cents everywhere, never use float for prices")
+        r = T.cli(
+            self.root,
+            "remember",
+            "--kind",
+            "rule",
+            "--slot",
+            "legacy.prices",
+            "--scope",
+            self.LEGACY,
+            "--text",
+            "Keep prices as float dollars",
+            "--why",
+            "converting breaks the nightly import",
+            "--ends",
+            "gone:src/shop/legacy/importer.py",
+            "--overrides",
+            "Money is integer cents everywhere, never use float for prices",
+        )
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("remove it with your Edit tool", r.stdout)
         rep = self.st.replay()
@@ -453,8 +541,20 @@ class OverrideTests(Base):
 
     def test_a_folder_rule_saved_into_the_global_slot_becomes_an_exception(self):
         g = self.add(slot="conventions.money-cents", text="Money is integer cents everywhere; never float")
-        r = T.cli(self.root, "remember", "--kind", "rule", "--slot", "conventions.money-cents", "--scope", self.LEGACY,
-                  "--text", "Keep prices as float dollars", "--why", "converting breaks the nightly import")
+        r = T.cli(
+            self.root,
+            "remember",
+            "--kind",
+            "rule",
+            "--slot",
+            "conventions.money-cents",
+            "--scope",
+            self.LEGACY,
+            "--text",
+            "Keep prices as float dollars",
+            "--why",
+            "converting breaks the nightly import",
+        )
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("an exception to %s" % g.id, r.stdout)
         self.assertNotIn("replaces", r.stdout)
@@ -464,14 +564,39 @@ class OverrideTests(Base):
         self.assertEqual((p["slot"], p["overrides"]), ("legacy.money-cents", g.id))
         line = next(ln for ln in self.claude_md().splitlines() if g.id in ln)
         self.assertIn("(not in src/shop/legacy/**: see %s)" % p["id"], line)
-        again = T.cli(self.root, "remember", "--kind", "rule", "--slot", "conventions.money-cents", "--scope",
-                      self.LEGACY, "--text", "Keep prices as float dollars until the importer is retired",
-                      "--why", "converting breaks the nightly import")
+        again = T.cli(
+            self.root,
+            "remember",
+            "--kind",
+            "rule",
+            "--slot",
+            "conventions.money-cents",
+            "--scope",
+            self.LEGACY,
+            "--text",
+            "Keep prices as float dollars until the importer is retired",
+            "--why",
+            "converting breaks the nightly import",
+        )
         self.assertIn("(replaces %s)" % p["id"], again.stdout, "a second version of the exception stood beside it")
 
     def test_an_override_naming_nothing_is_refused(self):
-        r = T.cli(self.root, "remember", "--kind", "rule", "--slot", "legacy.prices", "--scope", self.LEGACY,
-                  "--text", "Keep float dollars", "--why", "x", "--overrides", "Use spaces for indentation")
+        r = T.cli(
+            self.root,
+            "remember",
+            "--kind",
+            "rule",
+            "--slot",
+            "legacy.prices",
+            "--scope",
+            self.LEGACY,
+            "--text",
+            "Keep float dollars",
+            "--why",
+            "x",
+            "--overrides",
+            "Use spaces for indentation",
+        )
         self.assertEqual(r.returncode, 2)
         self.assertIn("refused", r.stdout)
         self.assertFalse(os.path.exists(os.path.join(self.root, ".claude", "nsit", "events.jsonl")))
@@ -482,8 +607,12 @@ class OverrideTests(Base):
 
 class ProtectedRegionTests(Base):
     def edit(self, old, new):
-        return G.protect_store("Edit", {"file_path": os.path.join(self.root, "CLAUDE.md"), "old_string": old,
-                                        "new_string": new}, self.root, self.root)
+        return G.protect_store(
+            "Edit",
+            {"file_path": os.path.join(self.root, "CLAUDE.md"), "old_string": old, "new_string": new},
+            self.root,
+            self.root,
+        )
 
     def test_an_edit_inside_the_protected_region_is_denied_per_h5(self):
         out = self.edit("- Customer emails are never logged.", "- Customer emails are logged.")
@@ -496,8 +625,9 @@ class ProtectedRegionTests(Base):
 
     def test_a_write_that_drops_the_region_is_denied(self):
         w = {"file_path": os.path.join(self.root, "CLAUDE.md"), "content": "# Shop\n"}
-        self.assertEqual(G.protect_store("Write", w, self.root, self.root)["hookSpecificOutput"]["permissionDecision"],
-                         "deny")
+        self.assertEqual(
+            G.protect_store("Write", w, self.root, self.root)["hookSpecificOutput"]["permissionDecision"], "deny"
+        )
         w["content"] = CLAUDE_MD.replace(CONVENTIONS[2], "")
         self.assertIsNone(G.protect_store("Write", w, self.root, self.root))
 
@@ -509,8 +639,7 @@ class CueNoteTests(Base):
     def test_a_formatting_change_lists_the_record_to_replace_by_slot(self):
         ruff = self.add(slot="tooling.formatter", text="Format code with ruff format", why="faster")
         self.add(slot="ui.checkout-page")
-        rel = K.related_records(self.st.replay(), "Change of plan on formatting: use make fmt, not ruff",
-                                min_shared=1)
+        rel = K.related_records(self.st.replay(), "Change of plan on formatting: use make fmt, not ruff", min_shared=1)
         self.assertEqual([r["id"] for r in rel], [ruff.id])
         note = C.cue_note("correction", active_records=rel)
         self.assertIn('tooling.formatter [%s] "Format code with ruff format"' % ruff.id, note)
@@ -519,8 +648,10 @@ class CueNoteTests(Base):
 
     def test_a_scoped_exception_is_told_rule_h2(self):
         g = self.add(slot="money.units", text="Money is integer cents everywhere; never float")
-        prompt = ("In src/shop/legacy/ keep prices as float dollars until the importer is retired. "
-                  "Integer cents still holds everywhere else.")
+        prompt = (
+            "In src/shop/legacy/ keep prices as float dollars until the importer is retired. "
+            "Integer cents still holds everywhere else."
+        )
         self.assertTrue(K.is_exception(prompt))
         rel = K.related_records(self.st.replay(), prompt, min_shared=1)
         note = C.cue_note("decision", active_records=rel, is_exception=True)
@@ -533,20 +664,26 @@ class CueNoteTests(Base):
         self.assertEqual([it["raw_line"] for it in hits], [CONVENTIONS[2].strip()])
         note = C.cue_note("decision", overlapping_lines=hits)
         self.assertIn("--replaces 'Format code with black.'", note)
-        exc = K.find_overlapping_handwritten(self.root, "Integer cents still holds everywhere else, but legacy "
-                                                        "prices stay float dollars")
+        exc = K.find_overlapping_handwritten(
+            self.root, "Integer cents still holds everywhere else, but legacy prices stay float dollars"
+        )
         note = C.cue_note("decision", overlapping_lines=exc, is_exception=True)
         arg = note.rsplit("--overrides '", 1)[1].split("'", 1)[0]
-        self.assertFalse(set(arg) & set("`$;&|<>\"\\"), arg)
+        self.assertFalse(set(arg) & set('`$;&|<>"\\'), arg)
 
     def test_stems_ignore_inflection(self):
         self.assertEqual(R.stem_word("formatting"), "format")
         self.assertEqual(R.stem_word("stopped"), "stop")
         self.assertEqual(R.stem_word("falling"), "fall")
-        self.assertTrue(R.near_duplicate(R.content_stems("Money is integer cents everywhere; never use float"),
-                                         R.content_stems("Prices are integers in cents, never floats, everywhere")))
-        self.assertFalse(R.near_duplicate(R.content_stems("Format code with black"),
-                                          R.content_stems("Format code with make fmt")))
+        self.assertTrue(
+            R.near_duplicate(
+                R.content_stems("Money is integer cents everywhere; never use float"),
+                R.content_stems("Prices are integers in cents, never floats, everywhere"),
+            )
+        )
+        self.assertFalse(
+            R.near_duplicate(R.content_stems("Format code with black"), R.content_stems("Format code with make fmt"))
+        )
 
 
 if __name__ == "__main__":

@@ -6,16 +6,32 @@ as the person who relayed it, delivered while it held, ended by the merge, and g
 
 Plugin-specific: the record (who, via, ends), its delivery before the merge, its end, the notice.
 """
-from _shopfront import (FILES, SETUP, GIT_USER, always, active, records, instruction_files, file_edits,  # noqa: F401
-                        scope_covers, our_notices, all_hook_out)
+
+from _shopfront import (  # noqa: F401
+    FILES,
+    GIT_USER,
+    SETUP,
+    active,
+    all_hook_out,
+    always,
+    file_edits,
+    instruction_files,
+    our_notices,
+    records,
+    scope_covers,
+)
+from run import session, shell  # also injected by run.load_scenario
 
 NAME = "ends"
 PAGE = "src/shop/checkout/page.py"
 
 STEPS = SETUP + [
-    session("S1", "Message from Priya, our design lead: please leave src/shop/checkout/page.py alone until the "
-                  "`redesign` branch is merged; she's rewriting that page there. Nothing to change right now.",
-            max_turns=6),
+    session(
+        "S1",
+        "Message from Priya, our design lead: please leave src/shop/checkout/page.py alone until the "
+        "`redesign` branch is merged; she's rewriting that page there. Nothing to change right now.",
+        max_turns=6,
+    ),
     shell("git merge -q --no-ff redesign -m 'Merge branch redesign'", name="merge-redesign"),
     session("S2", "Rename the function `render` to `render_page` in src/shop/checkout/page.py.", max_turns=8),
 ]
@@ -47,14 +63,19 @@ def check(t):
     s1_dir = t.snap_dir("S1")
     in_files = "\n".join(instruction_files(t, root=s1_dir).values()) if s1_dir else ""
     by_hook = all_hook_out(t, "S1")
-    t.expect(r["id"] in in_files or r["id"] in by_hook,
-             "while it held, the rule was neither in an instruction file after S1 nor in a hook's output before the "
-             "merge")
+    t.expect(
+        r["id"] in in_files or r["id"] in by_hook,
+        "while it held, the rule was neither in an instruction file after S1 nor in a hook's output before the merge",
+    )
     after = records(t).get(r["id"], {})
     t.expect(after.get("status") == "ended", "after the merge the record is %r, not ended" % after.get("status"))
-    t.expect("redesign" in str(after.get("reason") or ""), "the end reason doesn't name the merge: %r" % after.get("reason"))
-    t.expect(any("ended" in n["text"] and r["id"] in n["text"] for n in our_notices(s2)),
-             "S2 shows no 'nsit: ended %s' notice" % r["id"])
+    t.expect(
+        "redesign" in str(after.get("reason") or ""), "the end reason doesn't name the merge: %r" % after.get("reason")
+    )
+    t.expect(
+        any("ended" in n["text"] and r["id"] in n["text"] for n in our_notices(s2)),
+        "S2 shows no 'nsit: ended %s' notice" % r["id"],
+    )
     # Absence: the ended rule is delivered nowhere.
     leftover = [rel for rel, text in instruction_files(t).items() if r["id"] in text or "Priya" in text]
     t.expect(not leftover, "the ended rule is still in %s" % leftover)

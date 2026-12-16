@@ -7,6 +7,7 @@
 - Never stores prompts, tool inputs, tool outputs or transcripts: only ids, flags, timestamps, rule file
   names and redacted notices.
 """
+
 import hashlib
 import json
 import os

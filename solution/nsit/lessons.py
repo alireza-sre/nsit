@@ -10,6 +10,7 @@
   intent (`test`, `lint`, `fmt`, `build`, `gen`, `apidoc`, `deploy`), `PostToolUse` prompts Claude once
   to save an `observed` `lesson` scoped to the relevant task and command.
 """
+
 import json
 import os
 import re
@@ -26,29 +27,123 @@ _ENV_ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(?:\"[^\"]*\"|'[^']*'|[^\s]
 _EXIT_CODE = re.compile(r"Exit code (\d+)")
 
 # Read-only / shell-exploration utilities that neither record failures nor count as fixes.
-_INSPECTION_PROGS = frozenset({
-    "ls", "cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "rg", "ag",
-    "find", "fd", "which", "whereis", "type", "command", "pwd", "cd", "pushd", "popd",
-    "echo", "printf", "true", "false", "test", "[", "[[", "stat", "file", "wc", "du", "df",
-    "env", "printenv", "uname", "whoami", "id", "date", "sleep", "sort", "uniq", "cut", "tr",
-    "dirname", "basename", "realpath", "readlink",
-})
-_GIT_INSPECTION_SUBS = frozenset({
-    "status", "diff", "log", "show", "ls-files", "grep", "branch", "rev-parse", "remote",
-    "describe", "shortlog", "blame", "reflog",
-})
-_SUBCMD_TOOLS = frozenset({
-    "git", "npm", "pnpm", "yarn", "bun", "cargo", "go", "make", "docker", "kubectl",
-    "ruff", "uv", "pip", "pip3", "poetry", "pipenv", "composer", "bundle", "gem",
-})
+_INSPECTION_PROGS = frozenset(
+    {
+        "ls",
+        "cat",
+        "head",
+        "tail",
+        "less",
+        "more",
+        "grep",
+        "egrep",
+        "fgrep",
+        "rg",
+        "ag",
+        "find",
+        "fd",
+        "which",
+        "whereis",
+        "type",
+        "command",
+        "pwd",
+        "cd",
+        "pushd",
+        "popd",
+        "echo",
+        "printf",
+        "true",
+        "false",
+        "test",
+        "[",
+        "[[",
+        "stat",
+        "file",
+        "wc",
+        "du",
+        "df",
+        "env",
+        "printenv",
+        "uname",
+        "whoami",
+        "id",
+        "date",
+        "sleep",
+        "sort",
+        "uniq",
+        "cut",
+        "tr",
+        "dirname",
+        "basename",
+        "realpath",
+        "readlink",
+    }
+)
+_GIT_INSPECTION_SUBS = frozenset(
+    {
+        "status",
+        "diff",
+        "log",
+        "show",
+        "ls-files",
+        "grep",
+        "branch",
+        "rev-parse",
+        "remote",
+        "describe",
+        "shortlog",
+        "blame",
+        "reflog",
+    }
+)
+_SUBCMD_TOOLS = frozenset(
+    {
+        "git",
+        "npm",
+        "pnpm",
+        "yarn",
+        "bun",
+        "cargo",
+        "go",
+        "make",
+        "docker",
+        "kubectl",
+        "ruff",
+        "uv",
+        "pip",
+        "pip3",
+        "poetry",
+        "pipenv",
+        "composer",
+        "bundle",
+        "gem",
+    }
+)
 _WRAPPERS = frozenset({"exec", "time", "nice", "nohup"})
 
-_TEST_NAMES = frozenset({"unittest", "pytest", "py.test", "nosetests", "doctest", "vitest", "jest", "mocha", "tox", "nox"})
-_TEST_TARGETS = frozenset({"test", "tests", "unit-test", "unit-tests", "test.sh", "tests.sh", "run-tests.sh", "run_tests.sh"})
-_FMT_LINT_NAMES = frozenset({
-    "ruff", "black", "flake8", "pylint", "mypy", "pyright", "isort", "eslint", "prettier",
-    "clippy", "gofmt", "rustfmt", "shellcheck",
-})
+_TEST_NAMES = frozenset(
+    {"unittest", "pytest", "py.test", "nosetests", "doctest", "vitest", "jest", "mocha", "tox", "nox"}
+)
+_TEST_TARGETS = frozenset(
+    {"test", "tests", "unit-test", "unit-tests", "test.sh", "tests.sh", "run-tests.sh", "run_tests.sh"}
+)
+_FMT_LINT_NAMES = frozenset(
+    {
+        "ruff",
+        "black",
+        "flake8",
+        "pylint",
+        "mypy",
+        "pyright",
+        "isort",
+        "eslint",
+        "prettier",
+        "clippy",
+        "gofmt",
+        "rustfmt",
+        "shellcheck",
+    }
+)
 _FMT_LINT_TARGETS = frozenset({"lint", "fmt", "format", "typecheck", "lint.sh", "fmt.sh", "format.sh"})
 _BUILD_TARGETS = frozenset({"build", "compile", "dist", "bundle", "build.sh", "compile.sh"})
 _GEN_TARGETS = frozenset({"gen", "generate", "codegen", "gen.sh", "generate.sh", "codegen.sh"})
@@ -66,14 +161,23 @@ def _safe_split(text):
 def _classify_intent(prog, sub):
     base = os.path.basename(prog).lower()
     s = (sub or "").lower()
-    s_base = os.path.basename(s)
-    if base in _TEST_NAMES or s in _TEST_NAMES or base in _TEST_TARGETS or (
-            base in ("make", "npm", "pnpm", "yarn", "bun", "cargo", "go") and s in _TEST_TARGETS):
+    if (
+        base in _TEST_NAMES
+        or s in _TEST_NAMES
+        or base in _TEST_TARGETS
+        or (base in ("make", "npm", "pnpm", "yarn", "bun", "cargo", "go") and s in _TEST_TARGETS)
+    ):
         return "test"
-    if base in _FMT_LINT_NAMES or s in _FMT_LINT_NAMES or base in _FMT_LINT_TARGETS or (
-            base in ("make", "npm", "pnpm", "yarn", "bun") and s in _FMT_LINT_TARGETS):
+    if (
+        base in _FMT_LINT_NAMES
+        or s in _FMT_LINT_NAMES
+        or base in _FMT_LINT_TARGETS
+        or (base in ("make", "npm", "pnpm", "yarn", "bun") and s in _FMT_LINT_TARGETS)
+    ):
         return "lint"
-    if base in _BUILD_TARGETS or (base in ("make", "npm", "pnpm", "yarn", "bun", "cargo", "go") and s in _BUILD_TARGETS):
+    if base in _BUILD_TARGETS or (
+        base in ("make", "npm", "pnpm", "yarn", "bun", "cargo", "go") and s in _BUILD_TARGETS
+    ):
         return "build"
     if base in _GEN_TARGETS or (base == "make" and s in _GEN_TARGETS):
         return "gen"
@@ -95,7 +199,7 @@ def _parse_single_segment(seg, names=()):
         if not m:
             break
         env_vars.append(m.group(1))
-        cur = cur[m.end():].lstrip()
+        cur = cur[m.end() :].lstrip()
     tokens = _safe_split(cur)
     if not tokens:
         return None
@@ -164,9 +268,11 @@ def _parse_single_segment(seg, names=()):
     raw_summary = redact(head[:140], names)
     if looks_secret(raw_summary, names):
         raw_summary = redact("%s %s" % (prog, sub), names).strip()
-    norm_parts = ([e + "=*" for e in sorted(set(env_vars))] if env_vars else []) + [prog] + [
-        t[2:] if t.startswith("./") else t for t in rest
-    ]
+    norm_parts = (
+        ([e + "=*" for e in sorted(set(env_vars))] if env_vars else [])
+        + [prog]
+        + [t[2:] if t.startswith("./") else t for t in rest]
+    )
     norm_cmd = redact(" ".join(norm_parts).lower()[:160], names)
     return {
         "prog": redact(prog, names)[:80],
@@ -203,7 +309,9 @@ def _primary(command, plugin_root="", names=()):
 _FAILED_OUTPUT = re.compile(
     r"Traceback \(most recent call last\)|\bNo module named\b|^(?:ModuleNotFoundError|ImportError|SyntaxError)\b|"
     r"^FAILED\b|^ERROR: |^=+ .*\b\d+ (?:failed|errors?)\b|: command not found\b|\bnpm ERR!|^make: \*\*\*|"
-    r"^error(?:\[\w+\])?: ", re.M)
+    r"^error(?:\[\w+\])?: ",
+    re.M,
+)
 _PASSED_TAIL = re.compile(r"^OK\b|^=+ \d+ passed\b|^Tests?: .*\bpassed\b|\b0 failed\b", re.M)
 
 
@@ -296,8 +404,9 @@ def record_failure(data, store, st, plugin_root="", masked=False):
         "exit_code": exit_code,
         "sessions": sessions_count,
     }
-    recent = [e for e in (st.get("failed_cmds") or [])
-              if isinstance(e, dict) and e.get("norm_cmd") != entry["norm_cmd"]]
+    recent = [
+        e for e in (st.get("failed_cmds") or []) if isinstance(e, dict) and e.get("norm_cmd") != entry["norm_cmd"]
+    ]
     recent.append(entry)
     st["failed_cmds"] = recent[-MAX_RECENT_FAILURES:]
     return True
@@ -366,31 +475,34 @@ def spot_fix(data, store, st, plugin_root="", session_id=""):
 
     fail = recent[matched_idx]
     # Clear matching failures so we prompt at most once for this lesson.
-    st["failed_cmds"] = [
-        e for i, e in enumerate(recent)
-        if i != matched_idx and not _is_related_variant(e, fix)
-    ]
+    st["failed_cmds"] = [e for i, e in enumerate(recent) if i != matched_idx and not _is_related_variant(e, fix)]
 
     key = "%s:%s" % (fail.get("prog", ""), fail.get("sub", ""))
     sess_n = max(int(fail.get("sessions") or 1), _failure_session_count(store, key, session_id))
-    repeat_note = (" This command signature has failed across %d sessions — definitely save it." % sess_n
-                   if sess_n >= 2 else "")
+    repeat_note = (
+        " This command signature has failed across %d sessions — definitely save it." % sess_n if sess_n >= 2 else ""
+    )
 
     cli = _cli_cmd(plugin_root)
     sid = R.one_line(session_id)[:100]
     sess_arg = " --session '%s'" % sid if sid else ""
     scopes = _suggested_scopes(fail, fix)
     scope_flags = " ".join("--scope '%s'" % s for s in scopes)
-    slot_area = fail.get("intent") or re.sub(r"[^a-z0-9]+", "-", os.path.basename(fail.get("prog") or "cmd").lower()).strip("-") or "cmd"
+    slot_area = (
+        fail.get("intent")
+        or re.sub(r"[^a-z0-9]+", "-", os.path.basename(fail.get("prog") or "cmd").lower()).strip("-")
+        or "cmd"
+    )
     slot_topic = re.sub(r"[^a-z0-9]+", "-", (fail.get("sub") or "command").lower()).strip("-") or "invocation"
 
     note = (
         "Project memory (nsit): earlier `%s` failed (%s), and `%s` just succeeded.%s "
-        "Record a project lesson so future sessions run the working command right away instead of repeating the failure:\n"
+        "Record a project lesson so future sessions run the working command right away instead of repeating the "
+        "failure:\n"
         "  %s remember%s --kind lesson --origin observed --slot %s.%s "
         "--text '<concise instruction naming the working command, e.g. %s>' "
         "--why '<short plain-English reason why the project requires this>' %s\n"
-        "Never include raw error messages, stack traces (`Traceback`, `File \"...\"`) or secrets in any field."
+        'Never include raw error messages, stack traces (`Traceback`, `File "..."`) or secrets in any field.'
         % (
             fail.get("summary", fail.get("prog", "command")),
             _exit_words(fail.get("exit_code", 1)),

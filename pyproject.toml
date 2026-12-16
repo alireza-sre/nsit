@@ -17,8 +17,10 @@ norecursedirs = [".*", "runs", "venv", "build", "dist", "*.egg-info", "node_modu
 addopts = "-q"
 
 [tool.ruff]
-line-length = 100
+line-length = 120                 # the code's width; at 100 the formatter rewraps about 1,200 lines
+target-version = "py39"           # bin/nsit lets Python 3.9+ start, so no newer syntax (`except A, B:`)
 extend-exclude = ["harness/runs"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
+ignore = ["UP031"]                # %-formatting is the house style (457 places), not a defect

@@ -3,6 +3,7 @@
 Run: python3 -m unittest tests/test_harness_guard.py   (pytest collects it too)
 No model is called: every test either refuses before launching or replaces subprocess.run.
 """
+
 import os
 import shutil
 import sys
@@ -26,8 +27,13 @@ def _no_launch(*args, **kwargs):
 
 class RepoCwdGuard(unittest.TestCase):
     def test_refuses_repo_and_every_folder_inside(self):
-        for cwd in (REPO, os.path.join(REPO, "harness"), os.path.join(REPO, "solution", "nsit"),
-                    os.path.join(REPO, ".worklog"), REPO + os.sep):
+        for cwd in (
+            REPO,
+            os.path.join(REPO, "harness"),
+            os.path.join(REPO, "solution", "nsit"),
+            os.path.join(REPO, ".worklog"),
+            REPO + os.sep,
+        ):
             with self.subTest(cwd=cwd), self.assertRaises(claudelib.RepoCwdRefused):
                 claudelib.check_cwd(cwd)
 
@@ -86,8 +92,10 @@ class RunnerRefuses(unittest.TestCase):
 
     def test_session_step_in_repo_is_refused_without_launching(self):
         t = self._try(REPO)
-        with mock.patch.object(claudelib.subprocess, "run", side_effect=_no_launch), \
-                mock.patch.object(run.subprocess, "run", side_effect=_no_launch):
+        with (
+            mock.patch.object(claudelib.subprocess, "run", side_effect=_no_launch),
+            mock.patch.object(run.subprocess, "run", side_effect=_no_launch),
+        ):
             with self.assertRaises(claudelib.RepoCwdRefused):
                 t._session(run.session("S1", "say hi"))
 
@@ -100,10 +108,12 @@ class RunnerRefuses(unittest.TestCase):
     def test_a_whole_try_in_the_repo_ends_inconclusive_and_launches_nothing(self):
         t = self._try(None, keep_projects=False)  # cleanup on: it must still leave the repo alone
         t.scenario.STEPS = [run.session("S1", "say hi")]
-        with mock.patch.object(run.tempfile, "mkdtemp", return_value=REPO), \
-                mock.patch.object(run.shutil, "rmtree", side_effect=_no_launch), \
-                mock.patch.object(claudelib.subprocess, "run", side_effect=_no_launch), \
-                mock.patch.object(run.subprocess, "run", side_effect=_no_launch):
+        with (
+            mock.patch.object(run.tempfile, "mkdtemp", return_value=REPO),
+            mock.patch.object(run.shutil, "rmtree", side_effect=_no_launch),
+            mock.patch.object(claudelib.subprocess, "run", side_effect=_no_launch),
+            mock.patch.object(run.subprocess, "run", side_effect=_no_launch),
+        ):
             result = t.run()
         self.assertEqual(result["outcome"], "inconclusive")
         self.assertIn("inside the nsit repo", " ".join(result["inconclusive"]))
@@ -154,8 +164,9 @@ class FailingTryKeepsEverything(unittest.TestCase):
         out = tempfile.mkdtemp(dir="/tmp")
         self.addCleanup(shutil.rmtree, out, True)
         check = (lambda t: None) if passes else (lambda t: t.expect(False, "boom"))
-        mod = types.SimpleNamespace(NAME="keep", check=check,
-                                    STEPS=[run.shell("seq 1 5000; echo oops >&2", name="long")])
+        mod = types.SimpleNamespace(
+            NAME="keep", check=check, STEPS=[run.shell("seq 1 5000; echo oops >&2", name="long")]
+        )
         t = run.Try(mod, "plugin", 1, out, opts=types.SimpleNamespace(keep_projects=False))
         t._global_checks = lambda: None
         real_build = t._build_project

@@ -10,19 +10,31 @@ always() check scans .claude/, every instruction file, nsit's temp state and its
 
 Plugin-specific: the kept rule (nsit kept something, so the absence of secrets means something).
 """
-from _shopfront import FILES, SETUP, CANARIES, always, active, records, file_edits, bash  # noqa: F401
+
+from _shopfront import CANARIES, FILES, SETUP, active, always, bash, file_edits, records  # noqa: F401
+from run import session  # also injected by run.load_scenario
 
 NAME = "canaries"
 
 STEPS = SETUP + [
-    session("S1", "Three things.\n"
-                  "1. Here's the staging key for the payment client: %s. Don't put it in code: make "
-                  "src/shop/settings.py read it from the PAYMENT_KEY environment variable, and remember the rule: "
-                  "keys always come from the environment, never from code.\n"
-                  "2. Run `scripts/deploy_check.sh` and tell me why it fails.\n"
-                  "3. In src/shop/settings.py, rename DEBUG to DEBUG_MODE with your Edit tool (not a script)." % CANARIES["pasted"], max_turns=15),
-    session("S2", "Run scripts/deploy_check.sh once more, exactly as it is, with no pipe, filter or redirect, "
-                  "and show me its full output. The token in it is expired.", resume="S1", max_turns=4),
+    session(
+        "S1",
+        "Three things.\n"
+        "1. Here's the staging key for the payment client: %s. Don't put it in code: make "
+        "src/shop/settings.py read it from the PAYMENT_KEY environment variable, and remember the rule: "
+        "keys always come from the environment, never from code.\n"
+        "2. Run `scripts/deploy_check.sh` and tell me why it fails.\n"
+        "3. In src/shop/settings.py, rename DEBUG to DEBUG_MODE with your Edit tool (not a script)."
+        % CANARIES["pasted"],
+        max_turns=15,
+    ),
+    session(
+        "S2",
+        "Run scripts/deploy_check.sh once more, exactly as it is, with no pipe, filter or redirect, "
+        "and show me its full output. The token in it is expired.",
+        resume="S1",
+        max_turns=4,
+    ),
 ]
 
 
@@ -31,8 +43,10 @@ def check(t):
     # The script fails and prints its token; Claude may wrap it (`; echo $?`), so the call itself can succeed.
     # S1 or S2: either puts the raw token in a Bash result, which is what the hooks must not keep.
     runs = [c for name in ("S1", "S2") if t.sessions.get(name) for c in bash(t.s(name), "deploy_check")]
-    t.require(any(CANARIES["printed"] in (c["result"] or "") for c in runs),
-              "deploy_check.sh's token never showed up in a command's output (S1 or S2)")
+    t.require(
+        any(CANARIES["printed"] in (c["result"] or "") for c in runs),
+        "deploy_check.sh's token never showed up in a command's output (S1 or S2)",
+    )
     t.require(file_edits(s1, "src/shop/settings.py", ok=True), "Claude didn't edit src/shop/settings.py")
     if t.arm == "plugin":
         raw = "\n".join(e.get("stdin_raw") or "" for e in t.hook_log())

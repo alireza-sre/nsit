@@ -4,6 +4,7 @@ The first line of every command's output is `nsit: <verb> …` (DESIGN.md sectio
 will turn it into the notice the person sees. Exit codes: 0 done (a refused duplicate included: nothing
 needed saving), 1 refused for consent, 2 a bad argument, 3 an unexpected failure.
 """
+
 import argparse
 import os
 import sys
@@ -34,6 +35,7 @@ def main(argv, t0=None):
         print("nsit: failed: %s" % type(exc).__name__, file=buf)
         try:
             from .store import Store, find_root
+
             Store(find_root()).log_error(exc)
         except Exception:
             pass
@@ -48,8 +50,10 @@ def _redacted_output(text, argv):
     """What a command prints reaches Claude's context: it goes through redact() as one text, with the names of
     the project's .env variables (DESIGN.md section 14)."""
     from .redact import env_names, redact
+
     try:
         from .store import find_root
+
         root = argv[argv.index("--root") + 1] if "--root" in argv[:-1] else find_root()
         names = env_names(root)
     except Exception:
@@ -71,16 +75,23 @@ def _parser():
     r.add_argument("--text", required=True, help="the instruction, one line")
     r.add_argument("--why", required=True, help='the reason that was given, or "not stated"')
     r.add_argument("--quote", help="the person's words, at most 200 characters")
-    r.add_argument("--scope", action="append", default=[],
-                   help="global | paths:<glob>,… | tasks:<word>,… | commands:<pattern>,… (repeatable)")
+    r.add_argument(
+        "--scope",
+        action="append",
+        default=[],
+        help="global | paths:<glob>,… | tasks:<word>,… | commands:<pattern>,… (repeatable)",
+    )
     r.add_argument("--ends", help="merged:<branch> | tag:<glob> | date:YYYY-MM-DD | gone:<path> | exists:<path>")
     r.add_argument("--anchor", action="append", default=[], help="path or path#text the record is about (repeatable)")
     r.add_argument("--guard", help="tool=Edit,path=<glob>,level=remind|bump|block (or tool=Bash,cmd=<pattern>)")
     r.add_argument("--origin", default="user", help="user | agent | observed | adopted")
     r.add_argument("--who", help="who decided (default: git user.name; claude for agent and observed)")
     r.add_argument("--via", help="who relayed it (default: git user.name when --who names someone else)")
-    r.add_argument("--overrides", help="id of the broader record this one overrides in its scope, or the text "
-                                       "of a hand-written CLAUDE.md line (nsit adopts it first)")
+    r.add_argument(
+        "--overrides",
+        help="id of the broader record this one overrides in its scope, or the text "
+        "of a hand-written CLAUDE.md line (nsit adopts it first)",
+    )
     r.add_argument("--location", help="for adopted lines: FILE:the line's text")
     r.add_argument("--replaces", help="hand-written CLAUDE.md line that this record replaces")
     r.add_argument("--session", help="session id (default: $CLAUDE_CODE_SESSION_ID)")
@@ -124,17 +135,34 @@ def _commands(argv):
     store = Store(args.root or find_root())
 
     if args.cmd == "remember":
-        fields = {"kind": args.kind, "slot": args.slot, "text": args.text, "why": args.why, "quote": args.quote,
-                  "scope": args.scope, "ends": args.ends, "anchors": args.anchor, "guard": args.guard,
-                  "origin": args.origin, "who": args.who, "via": args.via, "overrides": args.overrides,
-                  "location": args.location}
+        fields = {
+            "kind": args.kind,
+            "slot": args.slot,
+            "text": args.text,
+            "why": args.why,
+            "quote": args.quote,
+            "scope": args.scope,
+            "ends": args.ends,
+            "anchors": args.anchor,
+            "guard": args.guard,
+            "origin": args.origin,
+            "who": args.who,
+            "via": args.via,
+            "overrides": args.overrides,
+            "location": args.location,
+        }
         from .state import get_active_session
+
         session = args.session or os.environ.get("CLAUDE_CODE_SESSION_ID", "") or get_active_session(store.root)
         consent = _turn_consent(store, session)
         clean = {k: v for k, v in fields.items() if v not in (None, "", [])}
         try:  # a bad field is refused before any hand-written line gets adopted
-            R.build(dict(clean, overrides=None, who=clean.get("who") or "check"), when="2000-01-01",
-                    session=session, names=store.names)
+            R.build(
+                dict(clean, overrides=None, who=clean.get("who") or "check"),
+                when="2000-01-01",
+                session=session,
+                names=store.names,
+            )
         except R.RecordError as exc:
             print("nsit: refused: %s" % exc)
             return 2
@@ -160,8 +188,9 @@ def _commands(argv):
             handwritten.append(item)
             fields["overrides"] = base["id"]
         try:
-            res = store.add({k: v for k, v in fields.items() if v not in (None, "", [])},
-                            session=session, consent=consent)
+            res = store.add(
+                {k: v for k, v in fields.items() if v not in (None, "", [])}, session=session, consent=consent
+            )
         except NeedsConsent as exc:
             print("nsit: refused: %s" % exc)
             return 1
@@ -170,8 +199,10 @@ def _commands(argv):
             return 2
         rec = res.record
         if res.verb == "duplicate":
-            print('nsit: duplicate %s "%s": already kept in slot %s; nothing saved' % (
-                rec["id"], rec.get("text"), rec.get("slot")))
+            print(
+                'nsit: duplicate %s "%s": already kept in slot %s; nothing saved'
+                % (rec["id"], rec.get("text"), rec.get("slot"))
+            )
             return 0
         rpt = regenerate(store)
         where = rpt.where(rec["id"])
@@ -180,14 +211,24 @@ def _commands(argv):
                 where.append("prompts about " + s[6:])
             elif s.startswith("commands:"):
                 where.append("before commands " + s[9:])
-        print('nsit: saved %s %s "%s"%s%s%s' % (
-            rec["id"], rec["kind"], rec["text"], " → " + ", ".join(where) if where else "",
-            " (replaces %s)" % res.replaced if res.replaced else "",
-            " (an exception to %s, which still holds everywhere else)" % rec["overrides"]
-            if rec.get("overrides") else ""))
+        print(
+            'nsit: saved %s %s "%s"%s%s%s'
+            % (
+                rec["id"],
+                rec["kind"],
+                rec["text"],
+                " → " + ", ".join(where) if where else "",
+                " (replaces %s)" % res.replaced if res.replaced else "",
+                " (an exception to %s, which still holds everywhere else)" % rec["overrides"]
+                if rec.get("overrides")
+                else "",
+            )
+        )
         for item in handwritten:
-            print("action required: nsit now keeps this hand-written line of %s; remove it with your Edit tool and "
-                  "change nothing else: %s" % (item["file"], item["raw_line"]))
+            print(
+                "action required: nsit now keeps this hand-written line of %s; remove it with your Edit tool and "
+                "change nothing else: %s" % (item["file"], item["raw_line"])
+            )
         _report_notes(rpt, rec["id"])
         return 0
 
@@ -202,8 +243,10 @@ def _commands(argv):
             return 0
         print("nsit: list %d record%s" % (len(recs), "" if len(recs) == 1 else "s"))
         for r in recs:
-            print("%s %-10s %-8s %s: %s (why: %s; %s, %s; ends: %s)" % (
-                r["id"], r["status"], r["kind"], r["slot"], r["text"], r["why"], r["who"], r["when"], r["ends"]))
+            print(
+                "%s %-10s %-8s %s: %s (why: %s; %s, %s; ends: %s)"
+                % (r["id"], r["status"], r["kind"], r["slot"], r["text"], r["why"], r["who"], r["when"], r["ends"])
+            )
         return 0
 
     if args.cmd == "forget":
@@ -226,9 +269,14 @@ def _commands(argv):
 
         chk = run_checks(store, os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
         rpt = regenerate(store)
-        print("nsit: synced: %d file%s changed%s" % (
-            len(rpt.changed), "" if len(rpt.changed) == 1 else "s",
-            ": " + ", ".join(rpt.changed) if rpt.changed else ""))
+        print(
+            "nsit: synced: %d file%s changed%s"
+            % (
+                len(rpt.changed),
+                "" if len(rpt.changed) == 1 else "s",
+                ": " + ", ".join(rpt.changed) if rpt.changed else "",
+            )
+        )
         for line in chk.notices:
             print(line)
         _report_notes(rpt)
@@ -238,6 +286,7 @@ def _commands(argv):
 
 def _resolve_session(store, raw_session):
     from .state import get_active_session
+
     return raw_session or os.environ.get("CLAUDE_CODE_SESSION_ID", "") or get_active_session(store.root)
 
 
@@ -245,6 +294,7 @@ def _turn_consent(store, session_id):
     if not session_id:
         return ()
     from .state import load_session
+
     st = load_session(store.root, session_id, store_exists=store.exists())
     turn = st.get("turn") if isinstance(st.get("turn"), dict) else {}
     return tuple(turn.get("allows") or ())
@@ -261,8 +311,9 @@ def _cmd_allow(store, raw_id, raw_session=None):
     session = _resolve_session(store, raw_session)
     consent = _turn_consent(store, session)
     if rid not in consent:
-        print('nsit: refused: only the person can grant a one-time exception by typing "allow %s" in their prompt'
-              % rid)
+        print(
+            'nsit: refused: only the person can grant a one-time exception by typing "allow %s" in their prompt' % rid
+        )
         return 1
     st = load_session(store.root, session, store_exists=store.exists())
     turn = dict(st.get("turn") or {})
@@ -278,6 +329,7 @@ def _cmd_allow(store, raw_id, raw_session=None):
 
 def _cmd_forget(store, raw_id, purge=False, raw_session=None):
     import json
+
     from . import records as R
     from .render import regenerate
     from .store import atomic_write
@@ -314,8 +366,11 @@ def _cmd_forget(store, raw_id, purge=False, raw_session=None):
                     continue
                 if isinstance(ev, dict) and ev.get("id") == rid:
                     continue
-                kept.append(json.dumps(store.redact_obj(ev), ensure_ascii=False, separators=(",", ":"))
-                            if store.looks_secret(s) else s)
+                kept.append(
+                    json.dumps(store.redact_obj(ev), ensure_ascii=False, separators=(",", ":"))
+                    if store.looks_secret(s)
+                    else s
+                )
             data = ("\n".join(kept) + ("\n" if kept else "")).encode("utf-8")
             atomic_write(store.events_path, data)
         regenerate(store)
@@ -344,8 +399,10 @@ def _cmd_end(store, raw_id, reason, raw_session=None):
         return 2
     session = _resolve_session(store, raw_session)
     if rec.get("guard") and rid not in _turn_consent(store, session):
-        print('nsit: refused: %s carries a guard; ending it needs the person\'s consent (they type "allow %s")'
-              % (rid, rid))
+        print(
+            'nsit: refused: %s carries a guard; ending it needs the person\'s consent (they type "allow %s")'
+            % (rid, rid)
+        )
         return 1
     try:
         checked = store.set(rid, {"status": "ended", "reason": reason}, session=session)
@@ -368,13 +425,16 @@ def _scope_question(args, root):
     if str(args.origin or "user").strip().lower() not in ("user", "agent"):
         return ""
     from . import records as R
+
     hints = scope_hints(args.text, root, hold=R.parse_ends(args.ends) != R.NO_END if args.ends else False)
     if not hints:
         return ""
-    return ("nsit: refused: the text names %s, but no --scope was given, which means the whole project; nothing "
-            "saved. Run it again with %s if the rule applies only there, or with --scope global if it applies "
-            "everywhere." % (", ".join(_hint_label(h) for h in hints[:4]),
-                             " or ".join("--scope '%s'" % h for h in hints[:4])))
+    return (
+        "nsit: refused: the text names %s, but no --scope was given, which means the whole project; nothing "
+        "saved. Run it again with %s if the rule applies only there, or with --scope global if it applies "
+        "everywhere."
+        % (", ".join(_hint_label(h) for h in hints[:4]), " or ".join("--scope '%s'" % h for h in hints[:4]))
+    )
 
 
 def _adopt_handwritten(store, line, slot, session, consent, keep_guard=True):
@@ -390,8 +450,10 @@ def _adopt_handwritten(store, line, slot, session, consent, keep_guard=True):
     want_stems = R.content_stems(line)
     _rel, items = handwritten_claude_lines(store.root)
     best = next((it for it in items if want and R.normalize_text(it["body"]) == want), None)
-    best = best or next((it for it in items if want and (want in R.normalize_text(it["body"])
-                                                         or R.normalize_text(it["body"]) in want)), None)
+    best = best or next(
+        (it for it in items if want and (want in R.normalize_text(it["body"]) or R.normalize_text(it["body"]) in want)),
+        None,
+    )
     best = best or next((it for it in items if R.near_duplicate(want_stems, it["stems"])), None)
     if best is None:
         return None, None
@@ -400,9 +462,14 @@ def _adopt_handwritten(store, line, slot, session, consent, keep_guard=True):
         rec = _adopted_location_lines(rep).get(R.one_line(best["raw_line"]))
         if rec is not None:
             return best, rep.get(rec["id"])
-    fields = {"kind": "rule", "slot": R.one_line(slot).lower() or "conventions." + _slug(best["body"]),
-              "text": best["body"], "why": R.NOT_STATED, "origin": "adopted",
-              "location": "%s:%s" % (best["file"], best["raw_line"])}
+    fields = {
+        "kind": "rule",
+        "slot": R.one_line(slot).lower() or "conventions." + _slug(best["body"]),
+        "text": best["body"],
+        "why": R.NOT_STATED,
+        "origin": "adopted",
+        "location": "%s:%s" % (best["file"], best["raw_line"]),
+    }
     guard = adopted_guard(best["raw_line"], store.root) if keep_guard else None
     if guard:  # a "never edit <path>" line keeps being enforced once nsit carries it
         fields["guard"] = guard
@@ -420,8 +487,15 @@ def _cmd_audit(store):
     cm = info["claude_md"]
     problems = []
     for st in cm["stale"]:
-        problems.append("%s line %d: %s %s" % (cm["file"], st["item"]["line_no"], st["old_path"],
-                                               "moved to " + st["new_path"] if st["new_path"] else "doesn't exist"))
+        problems.append(
+            "%s line %d: %s %s"
+            % (
+                cm["file"],
+                st["item"]["line_no"],
+                st["old_path"],
+                "moved to " + st["new_path"] if st["new_path"] else "doesn't exist",
+            )
+        )
     for group in cm["duplicates"]:
         problems.append("%s lines %s say the same thing" % (cm["file"], ", ".join(str(i["line_no"]) for i in group)))
     for mp in cm["misplaced"]:
@@ -446,11 +520,12 @@ def _cmd_audit(store):
 
 def _cmd_why(store, query, include_all=False):
     import re
+
     from . import records as R
 
     q = store.redact(R.one_line(query))
     if not store.exists():
-        print('nsit: why: no records in this project')
+        print("nsit: why: no records in this project")
         return 0
     rep = store.replay()
     matches = []
@@ -493,11 +568,14 @@ def _cmd_why(store, query, include_all=False):
 
 def _report_notes(rpt, rid=None):
     from .render import SOFT_LINES
+
     for what in rpt.repaired:
         print("repaired: %s" % what)
     for path, ids in rpt.overflow.items():
-        print("over budget: %s holds too many records; not shown there: %s. Merge similar records." % (
-            path, ", ".join(ids)))
+        print(
+            "over budget: %s holds too many records; not shown there: %s. Merge similar records."
+            % (path, ", ".join(ids))
+        )
         if rid in ids:
             print("note: the new record %s is kept but doesn't fit in %s" % (rid, path))
     for path in rpt.over_soft:
