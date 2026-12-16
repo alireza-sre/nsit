@@ -1,0 +1,73 @@
+name: Scenarios
+
+# Runs harness/run.py against real Claude Code sessions. Started by hand only: every try costs model calls.
+# Needs the repository secret ANTHROPIC_API_KEY. The sessions run in projects under the runner's temp folder,
+# never in this checkout (harness/claudelib.py refuses that).
+
+on:
+  workflow_dispatch:
+    inputs:
+      scenarios:
+        description: "Scenario names separated by spaces, or all"
+        required: true
+        default: "all"
+      tries:
+        description: "Tries per scenario in the plugin arm"
+        required: true
+        default: "1"
+      model:
+        description: "Model for every session"
+        required: true
+        default: "sonnet"
+
+permissions:
+  contents: read
+
+jobs:
+  scenarios:
+    name: Scenarios (${{ inputs.scenarios }}, ${{ inputs.tries }} tries, ${{ inputs.model }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.15"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Install Claude Code
+        run: npm install -g @anthropic-ai/claude-code && claude --version
+      - name: Git identity for the scenario projects
+        run: |
+          git config --global user.name "nsit CI"
+          git config --global user.email "ci@nsit.invalid"
+      - name: Check the inputs and the API key
+        env:
+          SCENARIOS: ${{ inputs.scenarios }}
+          TRIES: ${{ inputs.tries }}
+          MODEL: ${{ inputs.model }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          [[ "$SCENARIOS" =~ ^[a-z_\ ]+$ ]] || { echo "::error::scenarios: names and spaces only"; exit 1; }
+          [[ "$TRIES" =~ ^[1-9][0-9]?$ ]] || { echo "::error::tries: a number from 1 to 99"; exit 1; }
+          [[ "$MODEL" =~ ^[a-z0-9.-]+$ ]] || { echo "::error::model: letters, digits, dots and dashes"; exit 1; }
+          [ -n "$ANTHROPIC_API_KEY" ] || { echo "::error::set the repository secret ANTHROPIC_API_KEY"; exit 1; }
+      - name: Run the scenarios
+        env:
+          SCENARIOS: ${{ inputs.scenarios }}
+          TRIES: ${{ inputs.tries }}
+          MODEL: ${{ inputs.model }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          cd "$RUNNER_TEMP"
+          # shellcheck disable=SC2086  # one argument per scenario name
+          python "$GITHUB_WORKSPACE/harness/run.py" $SCENARIOS --tries "$TRIES" --model "$MODEL"
+      - name: Keep the run (transcripts, hook logs, results)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: scenario-runs
+          path: harness/runs/
+          if-no-files-found: warn
+          retention-days: 14

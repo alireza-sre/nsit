@@ -9,6 +9,7 @@
 - Nothing secret-looking is written: every event is redacted field by field, then checked as a whole, and
   refused if anything still looks secret. Generated files go through write_generated(), which does the same.
 """
+
 import contextlib
 import json
 import os
@@ -18,7 +19,7 @@ import threading
 import time
 
 from . import records as R
-from .redact import looks_secret, redact, redact_obj, env_names
+from .redact import env_names, looks_secret, redact, redact_obj
 
 try:
     import fcntl
@@ -50,18 +51,18 @@ LOCK_TIMEOUT = 5.0
 
 def _exception_slot(rec):
     """`legacy.money-integer-cents` for an exception in src/shop/legacy/** to `conventions.money-integer-cents`."""
-    first = rec["scope"][0][len("paths:"):].split(",")[0]
+    first = rec["scope"][0][len("paths:") :].split(",")[0]
     parts = [p for p in first.split("/") if p and not any(c in p for c in "*?[")]
     folder = re.sub(r"[^a-z0-9_-]+", "-", (parts[-1] if parts else "paths").lower()).strip("-") or "paths"
     topic = rec["slot"].split(".", 1)[1] if "." in rec["slot"] else rec["slot"]
-    return ("%s.%s" % (folder, topic))[:R.SLOT_MAX].rstrip("-_")
+    return ("%s.%s" % (folder, topic))[: R.SLOT_MAX].rstrip("-_")
 
 
 class AddResult:
     def __init__(self, verb, record, replaced=None, duplicate_of=None):
-        self.verb = verb                  # "saved" or "duplicate"
-        self.record = record              # the saved record, or the one already saying it
-        self.replaced = replaced          # id of the record this one superseded
+        self.verb = verb  # "saved" or "duplicate"
+        self.record = record  # the saved record, or the one already saying it
+        self.replaced = replaced  # id of the record this one superseded
         self.duplicate_of = duplicate_of  # id of the record that already says this
 
     @property
@@ -118,9 +119,14 @@ def _expand_dir_scopes(root, raw_scope):
             for p in rest.split(","):
                 c = p.strip()
                 clean = c[2:] if c.startswith("./") else c
-                if clean and not clean.endswith("/") and not any(ch in clean for ch in "*?[") \
-                        and ".." not in clean.split("/") and not os.path.isabs(clean) \
-                        and os.path.isdir(os.path.join(root, clean)):
+                if (
+                    clean
+                    and not clean.endswith("/")
+                    and not any(ch in clean for ch in "*?[")
+                    and ".." not in clean.split("/")
+                    and not os.path.isabs(clean)
+                    and os.path.isdir(os.path.join(root, clean))
+                ):
                     c = clean + "/**"
                 if c:
                     fixed.append(c)
@@ -173,6 +179,12 @@ class Store:
             self._names = env_names(self.root)
         return self._names
 
+    def redact_obj(self, obj):
+        return redact_obj(obj, self.names)
+
+    def looks_secret(self, text):
+        return looks_secret(text, self.names)
+
     def redact(self, text):
         return redact(text, self.names)
 
@@ -211,7 +223,7 @@ class Store:
                         break
                     except BlockingIOError:
                         if time.monotonic() >= deadline:
-                            raise LockTimeout("another nsit process held the store lock for %.1f s" % timeout)
+                            raise LockTimeout("another nsit process held the store lock for %.1f s" % timeout) from None
                         time.sleep(0.005)
             self._local.depth = 1
             try:
@@ -234,8 +246,14 @@ class Store:
                 atomic_write(p, text.encode())
 
     def _event(self, op, rid, session, body_key, body):
-        ev = {"v": SCHEMA, "op": op, "id": rid, "at": self._now(),
-              "session": R.one_line(session)[:100] or R.UNKNOWN, body_key: body}
+        ev = {
+            "v": SCHEMA,
+            "op": op,
+            "id": rid,
+            "at": self._now(),
+            "session": R.one_line(session)[:100] or R.UNKNOWN,
+            body_key: body,
+        }
         return redact_obj(ev, self.names)
 
     def append(self, events):
@@ -270,8 +288,12 @@ class Store:
         me = git_user(self.root)
         if not R.one_line(fields.get("who")):
             fields["who"] = "claude" if origin in ("agent", "observed") else (me or R.UNKNOWN)
-        elif origin == "user" and me and not R.one_line(fields.get("via")) \
-                and R.one_line(fields["who"]).casefold() != me.casefold():
+        elif (
+            origin == "user"
+            and me
+            and not R.one_line(fields.get("via"))
+            and R.one_line(fields["who"]).casefold() != me.casefold()
+        ):
             fields["via"] = me  # relayed: someone else decided, the person passed it on
         if fields.get("scope"):
             fields["scope"] = _expand_dir_scopes(self.root, fields["scope"])
@@ -283,8 +305,13 @@ class Store:
                 if target is None or target.get("status") not in R.LIVE:
                     raise R.RecordError("overrides %s: no current record has that id" % rec["overrides"])
             cur = rep.in_slot(rec["slot"])
-            if cur is not None and R.is_global(cur) and not rec.get("overrides") and rec.get("scope") \
-                    and all(x.startswith("paths:") for x in rec["scope"]):
+            if (
+                cur is not None
+                and R.is_global(cur)
+                and not rec.get("overrides")
+                and rec.get("scope")
+                and all(x.startswith("paths:") for x in rec["scope"])
+            ):
                 # Rule H2: a folder rule saved into a global rule's slot is an exception to it, not its end.
                 rec["overrides"] = cur["id"]
                 rec["slot"] = _exception_slot(rec)
@@ -301,22 +328,34 @@ class Store:
                 stems = R.content_stems(rec["text"])
                 scope = sorted(rec.get("scope") or ["global"])
                 for other in rep.live():
-                    if other["slot"] != rec["slot"] and sorted(other.get("scope") or ["global"]) == scope \
-                            and rec.get("overrides") != other["id"] \
-                            and R.near_duplicate(stems, R.content_stems(other.get("text"))):
+                    if (
+                        other["slot"] != rec["slot"]
+                        and sorted(other.get("scope") or ["global"]) == scope
+                        and rec.get("overrides") != other["id"]
+                        and R.near_duplicate(stems, R.content_stems(other.get("text")))
+                    ):
                         rec["slot"] = other["slot"]
                         cur = other
                         break
             if cur is not None and cur.get("guard") and cur["id"] not in set(consent or ()):
-                raise NeedsConsent("%s carries a guard; replacing it needs the person's consent (they type "
-                                   "\"allow %s\")" % (cur["id"], cur["id"]))
+                raise NeedsConsent(
+                    "%s carries a guard; replacing it needs the person's consent (they type "
+                    '"allow %s")' % (cur["id"], cur["id"])
+                )
             rid = R.new_id(rep.records)
             if cur is not None:
                 rec["supersedes"] = cur["id"]
             events = [self._event("add", rid, session, "record", rec)]
             if cur is not None:
-                events.append(self._event("set", cur["id"], session, "fields", {
-                    "status": "superseded", "superseded_by": rid, "reason": "replaced by %s" % rid}))
+                events.append(
+                    self._event(
+                        "set",
+                        cur["id"],
+                        session,
+                        "fields",
+                        {"status": "superseded", "superseded_by": rid, "reason": "replaced by %s" % rid},
+                    )
+                )
                 # Rule H2 survives a new version: exceptions to the old record now point at the new one.
                 for other in rep.live():
                     if other.get("overrides") == cur["id"] and other["id"] != rid:

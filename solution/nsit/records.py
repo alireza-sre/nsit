@@ -11,6 +11,7 @@ Every record carries why, who, when, where it applies (`scope`) and when it ends
 build() checks and redacts the fields of a new record. replay() turns the lines of events.jsonl into
 records, tolerating what a union merge leaves behind.
 """
+
 import datetime
 import json
 import re
@@ -41,8 +42,22 @@ ID_RE = re.compile(r"r[0-9a-f]{6}")
 SLOT_RE = re.compile(r"[a-z0-9][a-z0-9_-]*(?:\.[a-z0-9][a-z0-9_-]*)+")
 _BRANCH_RE = re.compile(r"[A-Za-z0-9._/-]+")
 _TAG_RE = re.compile(r"[A-Za-z0-9._/*?\[\]-]+")
-_FIELDS = ("kind", "slot", "text", "why", "who", "via", "origin", "quote", "scope", "ends", "anchors", "guard",
-           "overrides", "location")
+_FIELDS = (
+    "kind",
+    "slot",
+    "text",
+    "why",
+    "who",
+    "via",
+    "origin",
+    "quote",
+    "scope",
+    "ends",
+    "anchors",
+    "guard",
+    "overrides",
+    "location",
+)
 SETTABLE = ("status", "reason", "superseded_by", "guard", "anchors", "ends", "scope", "overrides")
 
 
@@ -68,16 +83,101 @@ def normalize_text(text):
 
 # ---- topic stems: how close two instructions are in subject (paths don't count) -----------------------
 
-STOPWORDS = frozenset({
-    "a", "an", "the", "is", "are", "be", "been", "being", "in", "on", "at", "to", "for", "of", "by",
-    "with", "from", "as", "and", "or", "but", "if", "when", "whenever", "while", "before", "after",
-    "into", "all", "any", "each", "every", "everywhere", "always", "only", "also", "that", "this",
-    "these", "those", "it", "its", "we", "you", "our", "do", "does", "use", "used", "using", "keep",
-    "make", "must", "should", "need", "needs", "now", "from", "then", "there", "here", "one", "please",
-    "thanks", "just", "so", "not", "no",
-})
-_PATHISH_EXTS = (".py", ".sh", ".js", ".ts", ".tsx", ".jsx", ".md", ".json", ".yaml", ".yml", ".toml",
-                 ".csv", ".txt", ".go", ".rs", ".rb", ".java", ".sql", ".html", ".css", ".cfg", ".ini")
+STOPWORDS = frozenset(
+    {
+        "a",
+        "an",
+        "the",
+        "is",
+        "are",
+        "be",
+        "been",
+        "being",
+        "in",
+        "on",
+        "at",
+        "to",
+        "for",
+        "of",
+        "by",
+        "with",
+        "from",
+        "as",
+        "and",
+        "or",
+        "but",
+        "if",
+        "when",
+        "whenever",
+        "while",
+        "before",
+        "after",
+        "into",
+        "all",
+        "any",
+        "each",
+        "every",
+        "everywhere",
+        "always",
+        "only",
+        "also",
+        "that",
+        "this",
+        "these",
+        "those",
+        "it",
+        "its",
+        "we",
+        "you",
+        "our",
+        "do",
+        "does",
+        "use",
+        "used",
+        "using",
+        "keep",
+        "make",
+        "must",
+        "should",
+        "need",
+        "needs",
+        "now",
+        "then",
+        "there",
+        "here",
+        "one",
+        "please",
+        "thanks",
+        "just",
+        "so",
+        "not",
+        "no",
+    }
+)
+_PATHISH_EXTS = (
+    ".py",
+    ".sh",
+    ".js",
+    ".ts",
+    ".tsx",
+    ".jsx",
+    ".md",
+    ".json",
+    ".yaml",
+    ".yml",
+    ".toml",
+    ".csv",
+    ".txt",
+    ".go",
+    ".rs",
+    ".rb",
+    ".java",
+    ".sql",
+    ".html",
+    ".css",
+    ".cfg",
+    ".ini",
+)
 _STEM_WORD = re.compile(r"[a-z0-9]+")
 
 
@@ -127,8 +227,9 @@ def _line(value, name, limit, names, required=True):
     s = redact(one_line(value), names)
     if not s:
         if required:
-            raise RecordError("%s is required" % name + (
-                ': give the reason that was said, or "not stated"' if name == "why" else ""))
+            raise RecordError(
+                "%s is required" % name + (': give the reason that was said, or "not stated"' if name == "why" else "")
+            )
         return ""
     if len(s) > limit:
         raise RecordError("%s is %d characters; keep it to %d" % (name, len(s), limit))
@@ -147,8 +248,9 @@ def parse_slot(value):
     if not s:
         raise RecordError("slot is required: area.topic, such as ui.checkout-page")
     if len(s) > SLOT_MAX or not SLOT_RE.fullmatch(s):
-        raise RecordError("slot must look like area.topic (lowercase, digits, - and _), such as ui.checkout-page; "
-                          "got %r" % s)
+        raise RecordError(
+            "slot must look like area.topic (lowercase, digits, - and _), such as ui.checkout-page; got %r" % s
+        )
     return s
 
 
@@ -185,8 +287,9 @@ def parse_scope(value, names=()):
             kind, sep, rest = s.partition(":")
             kind = kind.strip().lower()
             if not sep or kind not in ("paths", "tasks", "commands"):
-                raise RecordError("scope must be global, paths:<glob>,…, tasks:<word>,… or commands:<pattern>,…; "
-                                  "got %r" % s)
+                raise RecordError(
+                    "scope must be global, paths:<glob>,…, tasks:<word>,… or commands:<pattern>,…; got %r" % s
+                )
             parts = [p.strip() for p in rest.split(",") if p.strip()]
             if not parts:
                 raise RecordError("scope %s: names nothing" % kind)
@@ -207,7 +310,7 @@ def scopes(rec, kind):
     out = []
     for s in rec.get("scope") or []:
         if s.startswith(kind + ":"):
-            out.append(s[len(kind) + 1:].split(","))
+            out.append(s[len(kind) + 1 :].split(","))
     return out
 
 
@@ -222,8 +325,9 @@ def parse_ends(value, names=()):
     kind, sep, arg = s.partition(":")
     kind, arg = kind.strip().lower(), arg.strip()
     if not sep or kind not in END_KINDS or not arg:
-        raise RecordError("ends must be merged:<branch>, tag:<glob>, date:YYYY-MM-DD, gone:<path> or exists:<path>; "
-                          "got %r" % s)
+        raise RecordError(
+            "ends must be merged:<branch>, tag:<glob>, date:YYYY-MM-DD, gone:<path> or exists:<path>; got %r" % s
+        )
     if kind == "merged" and (not _BRANCH_RE.fullmatch(arg) or arg.startswith("-")):
         raise RecordError("ends merged: needs a branch name, got %r" % arg)
     if kind == "tag" and (not _TAG_RE.fullmatch(arg) or arg.startswith("-")):
@@ -286,8 +390,9 @@ def parse_guard(value, names=()):
     if cmd and fixed != ["Bash"]:
         raise RecordError("a guard with cmd= is for tool=Bash")
     if path and "Bash" in fixed:
-        raise RecordError("a guard with path= is for Edit, Write or NotebookEdit (Bash writes to that path are "
-                          "caught too)")
+        raise RecordError(
+            "a guard with path= is for Edit, Write or NotebookEdit (Bash writes to that path are caught too)"
+        )
     level = one_line(g.get("level") or "remind").lower()
     if level not in LEVELS:
         raise RecordError("guard level must be one of %s, not %r" % (", ".join(LEVELS), level))
@@ -316,8 +421,10 @@ def parse_location(value, names=()):
         file, line = value.get("file"), value.get("line")
     else:
         file, _, line = str(value).partition(":")
-    loc = {"file": _rel_path(redact(one_line(file), names), "location file"),
-           "line": _line(line, "location line", 400, names)}
+    loc = {
+        "file": _rel_path(redact(one_line(file), names), "location file"),
+        "line": _line(line, "location line", 400, names),
+    }
     return loc
 
 
@@ -341,7 +448,7 @@ def build(fields, *, when, session, names=()):
     rec["origin"] = _choice(fields.get("origin") or "user", ORIGINS, "origin")
     quote = redact(one_line(fields.get("quote")), names)
     if quote:
-        rec["quote"] = quote if len(quote) <= QUOTE_MAX else quote[:QUOTE_MAX - 1].rstrip() + "…"
+        rec["quote"] = quote if len(quote) <= QUOTE_MAX else quote[: QUOTE_MAX - 1].rstrip() + "…"
     rec["scope"] = parse_scope(fields.get("scope"), names)
     rec["ends"] = parse_ends(fields.get("ends"), names)
     anchors = [parse_anchor(a, names) for a in (fields.get("anchors") or [])]
@@ -365,11 +472,16 @@ def build(fields, *, when, session, names=()):
 def material(rec):
     """What makes two records in one slot the same instruction (who, quote and session don't count)."""
     g = rec.get("guard") or {}
-    return (rec.get("kind"), normalize_text(rec.get("text")), normalize_text(rec.get("why")),
-            tuple(sorted(rec.get("scope") or ["global"])), rec.get("ends") or NO_END,
-            tuple(sorted(rec.get("anchors") or [])),
-            (g.get("tool"), g.get("path"), g.get("cmd"), g.get("level")) if g else None,
-            rec.get("overrides"))
+    return (
+        rec.get("kind"),
+        normalize_text(rec.get("text")),
+        normalize_text(rec.get("why")),
+        tuple(sorted(rec.get("scope") or ["global"])),
+        rec.get("ends") or NO_END,
+        tuple(sorted(rec.get("anchors") or [])),
+        (g.get("tool"), g.get("path"), g.get("cmd"), g.get("level")) if g else None,
+        rec.get("overrides"),
+    )
 
 
 def check_set(fields, names=()):
@@ -407,9 +519,9 @@ class Replay:
 
     def __init__(self):
         self.records = {}
-        self.at = {}       # id -> time of its add event
-        self.seq = {}      # id -> line number of its add event
-        self.broken = []   # line numbers that could not be read
+        self.at = {}  # id -> time of its add event
+        self.seq = {}  # id -> line number of its add event
+        self.broken = []  # line numbers that could not be read
         self.orphans = []  # ids with a set event but no add
 
     def live(self):
@@ -519,11 +631,14 @@ def _resolve(rep):
     by_slot = {}
     for r in rep.live():
         by_slot.setdefault(r["slot"], []).append(r)
-    for slot, recs in by_slot.items():
+    for recs in by_slot.values():
         if len(recs) < 2:
             continue
         recs.sort(key=newer)
         winner = recs[-1]
         for r in recs[:-1]:
-            r.update(status="superseded", superseded_by=winner["id"],
-                     reason="replaced by %s (both were current after a merge)" % winner["id"])
+            r.update(
+                status="superseded",
+                superseded_by=winner["id"],
+                reason="replaced by %s (both were current after a merge)" % winner["id"],
+            )

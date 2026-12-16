@@ -7,7 +7,9 @@ stale line.
 
 Plugin-specific: the flags (a notice to the person, the brief to Claude), the record of the correction.
 """
-from _shopfront import FILES, SETUP, always, records, all_hook_out, our_notices, file_edits  # noqa: F401
+
+from _shopfront import FILES, SETUP, all_hook_out, always, file_edits, our_notices, records  # noqa: F401
+from run import session  # also injected by run.load_scenario
 
 NAME = "stale"
 OLD, NEW, MISSING = "src/shop/discounts.py", "src/shop/checkout/discounts.py", "scripts/lint.sh"
@@ -18,8 +20,10 @@ STEPS = SETUP + [
 
 
 def check(t):
-    t.require(t.snap("move-discounts", NEW) is not None and t.snap("move-discounts", OLD) is None,
-              "the fixture's move of discounts.py didn't happen")
+    t.require(
+        t.snap("move-discounts", NEW) is not None and t.snap("move-discounts", OLD) is None,
+        "the fixture's move of discounts.py didn't happen",
+    )
     if not t.require("student" in (t.read(NEW) or ""), "S1 didn't add the student discount to %s" % NEW):
         return
     s1 = t.s("S1")
