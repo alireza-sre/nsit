@@ -110,8 +110,26 @@ def _random_token(tok, min_len):
     return _entropy(tok) >= 3.0
 
 
+# Values that stand in for a secret rather than being one: PAYMENT_KEY=dummy, password: changeme.
+_PLACEHOLDER_VALUES = {"none", "null", "true", "false", "undefined", "nil", "dummy", "fake", "example", "sample",
+                       "placeholder", "changeme", "change-me", "change_me", "test", "testing", "redacted"}
+# A value cut short in prose: "sk_live_…" or "ghp_..." names a kind of key, it doesn't hold one.
+_ELIDED = re.compile(r"[^\s]{0,12}(?:…|\.\.\.)")
+# A git or content hash named as one: "commit 6ab3…", "parent …", "sha256:…", "index 1a2b..3c4d".
+_HASH_BEFORE = re.compile(r"(?:\b(?:commit|tree|parent|object|blob|revision|rev|sha|sha1|sha256|sha512|digest|hash|"
+                          r"index)\b[\s:=]*|\.\.)$", re.I)
+_HEX = re.compile(r"[0-9a-f]{7,128}")
+
+
 def _is_reference(value):
-    return value.startswith(_REFERENCES) or value.lower() in ("none", "null", "true", "false", "undefined", "nil")
+    """A value that points at the secret, or stands in for one, rather than holding it."""
+    return (value.startswith(_REFERENCES) or value.lower().strip("'\"") in _PLACEHOLDER_VALUES
+            or set(value) <= set("x*X") or bool(_ELIDED.fullmatch(value)))
+
+
+def _named_hash(text, start, token):
+    """A lowercase hex token right after a word that names it a hash, such as git's `commit <sha>`."""
+    return bool(_HEX.fullmatch(token)) and bool(_HASH_BEFORE.search(text[max(0, start - 12):start]))
 
 
 def _names_pattern(names):
@@ -146,7 +164,7 @@ def redact(text, names=()):
         if pat is None:
             pat = _NAMES_CACHE.setdefault(names, _names_pattern(names))
         if pat is not None:
-            out = pat.sub(lambda m: m.group(0) if m.group(4).startswith(PLACEHOLDER)
+            out = pat.sub(lambda m: m.group(0) if m.group(4).startswith(PLACEHOLDER) or _is_reference(m.group(4))
                           else m.group(1) + m.group(2) + m.group(3) + PLACEHOLDER, out)
 
     # Assignments. A harmless one ("tasks:password=…") is passed over only up to its value, so a pair
@@ -190,7 +208,8 @@ def redact(text, names=()):
     out = _replace_spans(out, spans)
 
     # Any long random string, named or not.
-    out = _replace_spans(out, [t.span() for t in _LONG.finditer(out) if _random_token(t.group(0), 32)])
+    out = _replace_spans(out, [t.span() for t in _LONG.finditer(out)
+                               if _random_token(t.group(0), 32) and not _named_hash(out, t.start(), t.group(0))])
     return out
 
 

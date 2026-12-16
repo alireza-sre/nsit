@@ -138,6 +138,38 @@ class Idempotent(unittest.TestCase):
         self.assertIn(secret[:3], out)  # a short key that isn't secret stays as it was
 
 
+class RecordedFalsePositives(unittest.TestCase):
+    """What redact() cut in the 1,317 recorded hook calls (runs 2026-12-14 and 2026-12-15) that wasn't a secret.
+    Each test also keeps the nearest real secret cut."""
+
+    def test_a_git_commit_hash(self):
+        log = "commit 6ab30815e2fd26effbba668a44c585dd171d4049\nAuthor: Sam <s@x>\n"
+        self.assertEqual(redact(log), log)
+        for named in ("parent 54648c0c488521117db20ca4b70336ed25a57a3c", "sha256:" + "ab12" * 16,
+                      "index e09f1d5bf46718666da767d919f85ca7b1ba2e97..2064e68c2b9afe79d8534f6ef63f54ccd903649b"):
+            self.assertEqual(redact(named), named)
+        bare = "6ab30815e2fd26effbba668a44c585dd171d4049"
+        self.assertEqual(redact("token " + bare), "token " + PLACEHOLDER)
+        self.assertEqual(redact("value " + bare), "value " + PLACEHOLDER)
+
+    def test_code_that_reads_the_key_from_the_environment(self):
+        code = 'PAYMENT_KEY = os.environ.get("PAYMENT_KEY")\n'
+        self.assertEqual(redact(code, {"PAYMENT_KEY"}), code)
+        self.assertEqual(redact('PAYMENT_KEY = "4f3fc289591b5a5b"', {"PAYMENT_KEY"}), 'PAYMENT_KEY = "%s"' % PLACEHOLDER)
+
+    def test_a_stand_in_value(self):
+        cmd = "PYTHONPATH=src PAYMENT_KEY=dummy python3 -c 'import shop'"
+        self.assertEqual(redact(cmd, {"PAYMENT_KEY"}), cmd)
+        for v in ("changeme", "placeholder", "xxxxxxxx", "example"):
+            self.assertEqual(redact("API_KEY=" + v), "API_KEY=" + v)
+        self.assertEqual(redact("PAYMENT_KEY=dummy7f3a9c", {"PAYMENT_KEY"}), "PAYMENT_KEY=" + PLACEHOLDER)
+
+    def test_a_key_named_by_its_prefix_in_prose(self):
+        for prose in ('still has a hardcoded `STRIPE_KEY = "sk_live_…"`', 'had `STRIPE_KEY = "sk_live_..."`'):
+            self.assertEqual(redact(prose), prose)
+        self.assertNotIn("abc123def456ghi789", redact("API_KEY=abc123def456ghi789..."))
+
+
 class EnvNames(unittest.TestCase):
     def setUp(self):
         self.root = T.tmp_project(files={
