@@ -37,7 +37,7 @@ jobs:
         include:
           - { os: ubuntu-latest, python: "3.15" }  # the version the plugin targets
           - { os: ubuntu-latest, python: "3.12" }  # older python3 on a judge's PATH: nice to have
-          - { os: macos-latest, python: "3.15" }
+          - { os: macos-15-intel, python: "3.15" }  # macos-latest (arm64) was never given a runner on 2026-12-16
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7

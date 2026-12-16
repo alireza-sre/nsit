@@ -1,7 +1,6 @@
 # Progress
 Updated at the end of every block. The design is in [DESIGN.md](DESIGN.md).
 ## Current block
-
 **Block 9: fixes from the 13-scenario run. Done.** Run `2026-12-15T095957Z-13-scenarios` (plugin arm, 2 tries): 8 of 13 passed; `remember`, `scope`, `ends`, `block` and `learn` were diagnosed from their transcripts and fixed:
 - Capture: the cue note fills in `--kind decision` or `rule`, says how to scope, and names the folders and tasks in the prompt; `remember` refuses an unscoped decision or rule whose text names a folder or a task (`--scope global` answers). The SessionStart hint no longer names `.claude/rules/`.
 - Guards: an adopted "never edit `<path>`" line carries its guard from day one (not on `--replaces`); seeded breaks escalate it to block; Bash writes are denied.
@@ -10,9 +9,10 @@ Updated at the end of every block. The design is in [DESIGN.md](DESIGN.md).
 - Check bugs: `remember` (module-level logger; adopted records), `scope` (nsit's PreToolUse context counts), `ends` (S1's snapshot), `block` (`2>&1` isn't a write), `learn` (failure from output). Scenario design: `block` breaks `gen.sh` so S1 attempts the edit.
 - Tests: 226 unit tests pass (`tests/test_run_findings.py`, five new check tests); one full-suite run of nine had one failure I didn't capture. The fixed checks, rerun on the old run, leave only the plugin bugs. Scenarios (plugin arm, 1 try, `2026-12-15T142209Z-5-scenarios`): **5/5 PASS**. Not reproduced in 53 later runs; the runner now keeps a failing try's project, sessions and full shell output (`f7a3f21`).
 
-**Block 10: secrets inventory and hardening.** Every place nsit keeps text has a test that hands its writer a raw secret (`tests/test_secret_inventory.py`; 9 of its 14 tests failed before the fixes). Fixed: hook and CLI output get a whole-answer `redact()`; `failures.json`/`loads.json` keys were dropped silently instead of redacted; the purge rewrite; secret-looking session ids in file names; absolute paths taken for secrets. The Read hook decides before importing anything. Over all 1,317 recorded hook calls redact() now cuts only the planted canaries (git hashes, `os.environ.get(`, `dummy` and `sk_live_…` were false positives). Hook p95 in run `2026-12-15T150610Z`: 36 ms (budget 300, SessionStart 1,000).
+**Block 10: secrets inventory and hardening.** Every place nsit keeps text has a raw-secret test (`tests/test_secret_inventory.py`). Hook and CLI output get a whole-answer `redact()`; dict keys are redacted; over the 1,317 recorded hook calls redact() cuts only the canaries. The Read hook decides before importing. Hook p95: 36 ms. canaries S2 asks for the unfiltered script output.
+**Block 11: CI.** `ci.yml` on every push and PR: ruff check and format (line length 120, py39 syntax target, UP031 off), pytest on Ubuntu 3.15/3.12 and macOS 3.15, shellcheck, gitleaks over full history (`.gitleaksignore` lists one old test value), `claude plugin validate`, dependency guard (`.github/scripts/deps_guard.py`, tested). `scenarios.yml`: started by hand (scenarios, tries, model); needs secret `ANTHROPIC_API_KEY`, not set yet, so not run.
 
-**Next:** the full run of all 13 scenarios, both arms: `python3 harness/run.py all --tries 2 --bare-tries 1`; CI.
+**Next:** the full run of all 13 scenarios, both arms: `python3 harness/run.py all --tries 2 --bare-tries 1`.
 
 **Block 8: secrets, hardening, briefings, README. Done.** Fake secrets planted in every hook input never reach a file (`tests/test_secret_paths.py`); path guards catch writes after `cd`, `find`, `xargs`, `ln`/`rsync`/`scp`; hooks fail open and are time-bounded; briefings stay within 1,500 characters, with syntax in four skills; README.md written.
 
