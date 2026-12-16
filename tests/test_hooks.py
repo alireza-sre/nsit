@@ -539,6 +539,8 @@ class ApprovalProtectionAndLatencyTests(unittest.TestCase):
             for e in entries:
                 self.assertIsNone(e["error"], e["event"])
                 budget = 1000 if e["event"] in ("SessionStart", "PreCompact") else 300
+                # A slow shared CI machine says so (ci.yml, macOS Intel: the suite takes ~6x Ubuntu's time).
+                budget *= float(os.environ.get("NSIT_LATENCY_SCALE") or 1)
                 self.assertLessEqual(e["elapsed_ms"], budget, "%s took %s ms" % (e["event"], e["elapsed_ms"]))
         finally:
             T.remove(probe_dir)

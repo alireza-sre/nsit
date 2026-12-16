@@ -78,14 +78,15 @@ def transcript_path(project_dir, session_id):
 def remove_run_transcripts(project_dir):
     """Delete ~/.claude/projects/<slug> for a project the runner created, and nothing else.
 
-    Only a folder named -tmp-nsit-run-* that belongs to a /tmp/nsit-run-* project is removed.
-    Returns the removed path, or None.
+    Only a folder named after a /tmp/nsit-run-* project is removed: -tmp-nsit-run-*, or on macOS, where /tmp
+    resolves to /private/tmp, -private-tmp-nsit-run-*. Returns the removed path, or None.
     """
     real = os.path.realpath(project_dir)
-    if not os.path.basename(real).startswith(RUN_PREFIX) or os.path.dirname(real) != os.path.realpath("/tmp"):
+    tmp = os.path.realpath("/tmp")
+    if not os.path.basename(real).startswith(RUN_PREFIX) or os.path.dirname(real) != tmp:
         return None
     d = transcript_dir(real)
-    if not os.path.basename(d).startswith("-tmp-" + RUN_PREFIX) or not os.path.isdir(d):
+    if not os.path.basename(d).startswith(re.sub(r"[^A-Za-z0-9]", "-", tmp) + "-" + RUN_PREFIX) or not os.path.isdir(d):
         return None
     shutil.rmtree(d)
     return d

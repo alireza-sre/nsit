@@ -35,9 +35,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, python: "3.15" }  # the version the plugin targets
-          - { os: ubuntu-latest, python: "3.12" }  # older python3 on a judge's PATH: nice to have
-          - { os: macos-15-intel, python: "3.15" }  # macos-latest (arm64) was never given a runner on 2026-12-16
+          - { os: ubuntu-latest, python: "3.15", latency_scale: "1" }  # the version the plugin targets
+          - { os: ubuntu-latest, python: "3.12", latency_scale: "1" }  # older python3 on a PATH: nice to have
+          # macos-latest (arm64) got no runner on 2026-12-16. The Intel runner is ~6x slower than Ubuntu
+          # (171 s vs 29 s for the suite), so the per-hook latency budget is scaled there; real runs: p95 ~37 ms.
+          - { os: macos-15-intel, python: "3.15", latency_scale: "3" }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -50,6 +52,8 @@ jobs:
           git config --global user.email "ci@nsit.invalid"
       # Units, the CLI, and replay tests that feed recorded hook inputs (tests/payloads) to the real hook.
       - name: pytest
+        env:
+          NSIT_LATENCY_SCALE: ${{ matrix.latency_scale }}
         run: uv run --no-project --with "pytest>=8" python -m pytest tests
 
   shellcheck:
