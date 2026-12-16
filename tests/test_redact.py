@@ -204,6 +204,23 @@ class RecordedFalsePositives(unittest.TestCase):
         self.assertNotIn(long_value, redact("API_KEY=%s..." % long_value))
 
 
+class NearWordEntropy(unittest.TestCase):
+    """CI run 49787180748: "the deploy key is kb27144f472f8ccf4b722" stayed whole. Random hex after a key word
+    falls under 3.0 bits about 0.7% of the time; the earlier unexplained one-in-nine suite failure was this."""
+
+    def test_the_low_entropy_hex_key_from_ci_is_cut(self):
+        self.assertNotIn("b27144f472f8ccf4b722", redact("before the deploy key is kb27144f472f8ccf4b722 after"))
+
+    def test_no_random_hex_key_after_a_key_word_escapes(self):
+        for _ in range(5000):
+            tok = "k" + secrets.token_hex(10)
+            self.assertNotIn(tok, redact("the deploy key is %s now" % tok))
+
+    def test_a_repetitive_string_is_still_not_a_secret(self):
+        for text in ("the key is aaaa1111aaaa1111aaaa", "token: test_checkout_rounds_half_up"):
+            self.assertEqual(redact(text), text)
+
+
 class EnvNames(unittest.TestCase):
     def setUp(self):
         self.root = T.tmp_project(

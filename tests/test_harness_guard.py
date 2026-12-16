@@ -5,6 +5,7 @@ No model is called: every test either refuses before launching or replaces subpr
 """
 
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -138,7 +139,9 @@ class TranscriptCleanup(unittest.TestCase):
 
     def test_removes_the_runners_own_transcript_folder(self):
         p, d = self._project(claudelib.RUN_PREFIX + "guard-")
-        self.assertTrue(os.path.basename(d).startswith("-tmp-nsit-run-"))
+        # /tmp resolves to /private/tmp on macOS, and Claude Code names the folder after the resolved path.
+        tmp_slug = re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath("/tmp"))
+        self.assertTrue(os.path.basename(d).startswith(tmp_slug + "-nsit-run-"), d)
         self.assertEqual(claudelib.remove_run_transcripts(p), d)
         self.assertFalse(os.path.exists(d))
 

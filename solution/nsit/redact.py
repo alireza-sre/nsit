@@ -136,7 +136,7 @@ def _sensitive_name(name, names):
     return len(parts) == 2 and parts[-1] in ("key", "keys") and parts[0] not in _PLAIN_KEYS
 
 
-def _random_token(tok, min_len):
+def _random_token(tok, min_len, min_entropy=3.0):
     """Does this look like a generated secret rather than a word, a path or an identifier?"""
     if len(tok) < min_len or _UUID.fullmatch(tok) or tok.startswith(PLACEHOLDER):
         return False
@@ -149,7 +149,7 @@ def _random_token(tok, min_len):
         return False  # an absolute or relative path whose parts are words (/tmp/nsit-run-n6la4b3v/CLAUDE)
     if min_len >= 32 and digits < max(3, len(tok) // 10):
         return False  # long identifiers (test_checkout_rounds_half_up_2) have few digits
-    return _entropy(tok) >= 3.0
+    return _entropy(tok) >= min_entropy
 
 
 # Values that stand in for a secret rather than being one: PAYMENT_KEY=dummy, password: changeme.
@@ -281,7 +281,9 @@ def redact(text, names=()):
         for t in _RANDOMISH.finditer(out, w.end()):
             if t.start() >= window_end:
                 break
-            if _random_token(t.group(0), 16):  # the whole token, even where it runs past the window
+            # Right after key/token/secret/password the bar is lower: 20 random hex characters fall under 3.0
+            # bits about 0.7% of the time (CI run 49787180748), and under 2.0 practically never.
+            if _random_token(t.group(0), 16, min_entropy=2.0):  # the whole token, even past the window
                 spans.append(t.span())
     out = _replace_spans(out, spans)
 
