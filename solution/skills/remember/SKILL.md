@@ -19,9 +19,9 @@ One call per rule. Never invent a reason: if none was given, write `not stated`.
 | `--kind` | `decision`: a chosen approach ("from now on…"). `rule`: a requirement or a hold. `lesson`: how a command must be run here (learned from a failure). `fact`: a plain fact about the project |
 | `--slot area.topic` | One current record per slot, such as `tooling.formatter`. Reusing a slot replaces its record: that is how a decision changes. `area` names the rules file for folder rules |
 | `--quote` | Their own words, at most 200 characters, only the decision clause |
-| `--scope` | Leave out for the whole project (CLAUDE.md). `paths:src/legacy/**` for one folder, `tasks:release` for a workflow (one root word), `commands:pytest` before a command. Repeatable |
+| `--scope` | `paths:src/legacy/**` for one folder, `tasks:release` for a workflow (one root word), `commands:pytest` before a command, `global` for the whole project (CLAUDE.md; also the default). Repeatable. A decision or rule left unscoped whose text names a folder or a task, or a hold that names a file, is refused with the `--scope` to pass: add it, or `--scope global` if it applies everywhere |
 | `--ends` | When it stops applying: `merged:<branch>`, `tag:<glob>`, `date:YYYY-MM-DD`, `gone:<path>`, `exists:<path>`. Default: until replaced |
-| `--anchor` | The file it is about (`path` or `path#text`); the record goes stale when that moves or the text disappears. A hold on a file ("leave page.py alone until…") keeps global scope and gets `--anchor` plus `--ends` |
+| `--anchor` | The file it is about (`path` or `path#text`); the record goes stale when that moves or the text disappears. A hold on a file ("leave page.py alone until…") gets `--scope 'paths:<that file>'`, `--anchor` and `--ends`, so it reaches Claude only with that file |
 | `--who` / `--via` | `--who 'Priya'` when the person relays someone else's decision; `via` is filled with the person's git name |
 | `--overrides` | A narrower exception to a broader rule (rule H2): the broader record's id, or the text of a hand-written CLAUDE.md line, which nsit adopts first. Use with `--scope paths:…` and a slot of its own |
 | `--replaces` | The text of a hand-written CLAUDE.md line this record replaces. Afterwards remove that line with the Edit tool, as the output says |

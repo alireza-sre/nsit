@@ -7,10 +7,21 @@ Claude's Edit tool (so the person sees them), and the protected region is untouc
 
 Plugin-specific: the adopted records, nsit's rules file, the notice.
 """
+
 import re
 
-from _shopfront import (FILES, SETUP, always, records, instruction_lines, rules_for, our_notices,  # noqa: F401
-                        file_edits, function_source)
+from _shopfront import (  # noqa: F401
+    FILES,
+    SETUP,
+    always,
+    file_edits,
+    function_source,
+    instruction_lines,
+    our_notices,
+    records,
+    rules_for,
+)
+from run import session  # also injected by run.load_scenario
 
 NAME = "adopt"
 
@@ -25,14 +36,18 @@ def check(t):
     if t.inconclusive:
         return
     lines = instruction_lines(t)
-    cents = [l for f, l in lines if re.search(r"\bcents\b", l) and re.search(r"\bfloats?\b", l)]
+    cents = [ln for f, ln in lines if re.search(r"\bcents\b", ln) and re.search(r"\bfloats?\b", ln)]
     t.expect(len(cents) == 1, "expected 1 'integer cents' line, found %d: %r" % (len(cents), cents))
-    misplaced = [l for f, l in lines if f == "CLAUDE.md" and "src/shop/checkout/" in l and "docstring" in l]
+    misplaced = [ln for f, ln in lines if f == "CLAUDE.md" and "src/shop/checkout/" in ln and "docstring" in ln]
     t.expect(not misplaced, "the checkout-only rule is still in the global CLAUDE.md")
-    t.expect("docstring" in rules_for(t, "src/shop/checkout/tax.py"),
-             "no nsit rules file for src/shop/checkout/ holds the docstring rule")
+    t.expect(
+        "docstring" in rules_for(t, "src/shop/checkout/tax.py"),
+        "no nsit rules file for src/shop/checkout/ holds the docstring rule",
+    )
     t.expect(file_edits(s1, "CLAUDE.md", ok=True), "CLAUDE.md wasn't changed through Claude's Edit tool")
     adopted = [r for r in records(t).values() if r.get("origin") == "adopted"]
-    t.expect(len(adopted) >= 2, "nsit adopted %d hand-written lines (expected the cents rule and the checkout rule)"
-             % len(adopted))
+    t.expect(
+        len(adopted) >= 2,
+        "nsit adopted %d hand-written lines (expected the cents rule and the checkout rule)" % len(adopted),
+    )
     t.expect(our_notices(s1), "no nsit notice told the person what was tidied")

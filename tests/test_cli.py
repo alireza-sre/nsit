@@ -2,6 +2,7 @@
 
 Run: python3 -m unittest discover -s tests
 """
+
 import json
 import os
 import re
@@ -20,8 +21,17 @@ class Cli(unittest.TestCase):
         T.remove(self.root)
 
     def remember(self, *extra, **kw):
-        args = ["remember", "--kind", "decision", "--slot", "build.pkg", "--text", "Use pnpm, not npm",
-                "--why", "CI caches pnpm"]
+        args = [
+            "remember",
+            "--kind",
+            "decision",
+            "--slot",
+            "build.pkg",
+            "--text",
+            "Use pnpm, not npm",
+            "--why",
+            "CI caches pnpm",
+        ]
         return T.cli(self.root, *(args + list(extra)), **kw)
 
     def events(self):
@@ -42,12 +52,14 @@ class Cli(unittest.TestCase):
 
     def test_replace_duplicate_refuse(self):
         first = OK.match(self.remember().stdout).group(1)
-        r = T.cli(self.root, "remember", "--kind", "decision", "--slot", "build.pkg", "--text", "Use bun",
-                  "--why", "faster")
+        r = T.cli(
+            self.root, "remember", "--kind", "decision", "--slot", "build.pkg", "--text", "Use bun", "--why", "faster"
+        )
         self.assertIn("(replaces %s)" % first, r.stdout)
         n = len(self.events())
-        r = T.cli(self.root, "remember", "--kind", "decision", "--slot", "build.pkg", "--text", "use bun.",
-                  "--why", "Faster")
+        r = T.cli(
+            self.root, "remember", "--kind", "decision", "--slot", "build.pkg", "--text", "use bun.", "--why", "Faster"
+        )
         self.assertEqual(r.returncode, 0)
         self.assertTrue(r.stdout.startswith("nsit: duplicate r"), r.stdout)
         self.assertEqual(len(self.events()), n)
@@ -66,25 +78,67 @@ class Cli(unittest.TestCase):
         self.assertEqual(T.written_files(self.root), before)
 
     def test_relayed_decision_and_scope_destinations(self):
-        r = T.cli(self.root, "remember", "--kind", "rule", "--slot", "checkout.page", "--text",
-                  "Leave the checkout page alone", "--why", "a redesign is coming", "--who", "Priya",
-                  "--scope", "paths:src/shop/checkout/**", "--ends", "merged:redesign", "--quote",
-                  "message from Priya: leave checkout alone until redesign is merged")
+        r = T.cli(
+            self.root,
+            "remember",
+            "--kind",
+            "rule",
+            "--slot",
+            "checkout.page",
+            "--text",
+            "Leave the checkout page alone",
+            "--why",
+            "a redesign is coming",
+            "--who",
+            "Priya",
+            "--scope",
+            "paths:src/shop/checkout/**",
+            "--ends",
+            "merged:redesign",
+            "--quote",
+            "message from Priya: leave checkout alone until redesign is merged",
+        )
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("→ .claude/rules/nsit-checkout.md", r.stdout)
         rec = self.events()[0]["record"]
         self.assertEqual((rec["who"], rec["via"], rec["ends"]), ("Priya", T.GIT_USER, "merged:redesign"))
-        r = T.cli(self.root, "remember", "--kind", "rule", "--slot", "release.notes", "--text", "Update CHANGELOG",
-                  "--why", "not stated", "--scope", "tasks:release", "--scope", "commands:git tag")
+        r = T.cli(
+            self.root,
+            "remember",
+            "--kind",
+            "rule",
+            "--slot",
+            "release.notes",
+            "--text",
+            "Update CHANGELOG",
+            "--why",
+            "not stated",
+            "--scope",
+            "tasks:release",
+            "--scope",
+            "commands:git tag",
+        )
         self.assertIn("→ prompts about release, before commands git tag", r.stdout)
 
     def test_guarded_record_needs_consent(self):
-        r = T.cli(self.root, "remember", "--kind", "rule", "--slot", "gen.hand-edit", "--text",
-                  "Never edit generated/ by hand", "--why", "gen.sh overwrites it",
-                  "--guard", "tool=Edit,path=generated/**,level=block")
+        r = T.cli(
+            self.root,
+            "remember",
+            "--kind",
+            "rule",
+            "--slot",
+            "gen.hand-edit",
+            "--text",
+            "Never edit generated/ by hand",
+            "--why",
+            "gen.sh overwrites it",
+            "--guard",
+            "tool=Edit,path=generated/**,level=block",
+        )
         rid = OK.match(r.stdout).group(1)
-        r = T.cli(self.root, "remember", "--kind", "rule", "--slot", "gen.hand-edit", "--text", "Edit freely",
-                  "--why", "x")
+        r = T.cli(
+            self.root, "remember", "--kind", "rule", "--slot", "gen.hand-edit", "--text", "Edit freely", "--why", "x"
+        )
         self.assertEqual(r.returncode, 1)
         self.assertIn('needs the person\'s consent (they type "allow %s")' % rid, r.stdout)
 
@@ -129,17 +183,63 @@ class Cli(unittest.TestCase):
         fakes = T.fake_secrets()
         with open(os.path.join(self.root, ".env"), "w") as fh:
             fh.write("SHOP_DB=x\n")
-        for i, (name, (secret, _)) in enumerate(fakes.items()):
-            T.cli(self.root, "remember", "--kind", "fact", "--slot", "s.n%d" % i, "--text", "Text %d %s" % (i, secret),
-                  "--why", "because " + secret, "--who", "Sam " + secret, "--via", secret, "--quote", secret,
-                  "--scope", "paths:src/%d/**" % i, "--scope", "commands:run " + secret, "--anchor",
-                  "src/a.py#" + secret, "--location", "CLAUDE.md:" + secret, "--origin", "adopted",
-                  session="sess-" + secret)
+        for i, (_name, (secret, _)) in enumerate(fakes.items()):
+            T.cli(
+                self.root,
+                "remember",
+                "--kind",
+                "fact",
+                "--slot",
+                "s.n%d" % i,
+                "--text",
+                "Text %d %s" % (i, secret),
+                "--why",
+                "because " + secret,
+                "--who",
+                "Sam " + secret,
+                "--via",
+                secret,
+                "--quote",
+                secret,
+                "--scope",
+                "paths:src/%d/**" % i,
+                "--scope",
+                "commands:run " + secret,
+                "--anchor",
+                "src/a.py#" + secret,
+                "--location",
+                "CLAUDE.md:" + secret,
+                "--origin",
+                "adopted",
+                session="sess-" + secret,
+            )
             # a door that is refused must refuse without writing either
-            T.cli(self.root, "remember", "--kind", "fact", "--slot", "s.bad%d" % i, "--text", "x " + secret,
-                  "--why", "y", "--ends", "merged:" + secret)
-        T.cli(self.root, "remember", "--kind", "fact", "--slot", "env.db", "--text", "use SHOP_DB=hunter2xyz",
-              "--why", "x")
+            T.cli(
+                self.root,
+                "remember",
+                "--kind",
+                "fact",
+                "--slot",
+                "s.bad%d" % i,
+                "--text",
+                "x " + secret,
+                "--why",
+                "y",
+                "--ends",
+                "merged:" + secret,
+            )
+        T.cli(
+            self.root,
+            "remember",
+            "--kind",
+            "fact",
+            "--slot",
+            "env.db",
+            "--text",
+            "use SHOP_DB=hunter2xyz",
+            "--why",
+            "x",
+        )
         T.cli(self.root, "sync")
         needles = {k: v[1] for k, v in fakes.items()}
         needles["env"] = "hunter2xyz"

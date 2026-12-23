@@ -36,7 +36,7 @@ Claude runs these through Bash, and nsit's own hook approves them, so you don't 
 
 | Command | What it does |
 |---|---|
-| `nsit remember --kind --slot --text --why […]` | Save a record. Options: `--scope paths:<glob>` / `tasks:<word>` / `commands:<cmd>`, `--ends merged:<branch>` / `tag:<glob>` / `date:YYYY-MM-DD` / `gone:<path>` / `exists:<path>`, `--anchor <path[#text]>`, `--who`, `--quote`, `--guard`, `--overrides <id or line>`, `--replaces <line>`. A record in a slot that is already used replaces the old one. |
+| `nsit remember --kind --slot --text --why […]` | Save a record. Options: `--scope paths:<glob>` / `tasks:<word>` / `commands:<cmd>`, `--ends merged:<branch>` / `tag:<glob>` / `date:YYYY-MM-DD` / `gone:<path>` / `exists:<path>`, `--anchor <path[#text]>`, `--who`, `--quote`, `--guard`, `--overrides <id or line>`, `--replaces <line>`. A record in a slot that is already used replaces the old one. A decision or rule whose text names a folder or a task is refused until it gets a `--scope` (`--scope global` for the whole project). |
 | `nsit why <id or words> [--all]` | A record with its reason, author, date, quote and history. |
 | `nsit list [--all]` | Current records (`--all`: ended and replaced ones too). |
 | `nsit forget <id>` / `nsit end <id> --reason …` | End a record. `forget --purge <id>` also removes its text from the history. That, and ending a guarded record, needs you to type `allow <id>` in your prompt. |
@@ -93,6 +93,8 @@ python3 harness/run.py --help
 python3 harness/run.py ends stale --arms plugin --tries 1    # some scenarios, with the plugin only
 python3 harness/run.py all --tries 3                         # everything; the bare arm runs 1 try for comparison
 ```
+
+CI (`.github/workflows/ci.yml`) runs on every push and pull request: `ruff check` and `ruff format --check`, pytest on Ubuntu (Python 3.15 and 3.12) and macOS (3.15), shellcheck, a gitleaks scan of the full history, `claude plugin validate`, and a dependency guard (`.github/scripts/deps_guard.py`: the plugin stays standard-library only, the dev tools stay pytest and ruff, `uv.lock` matches). The scenarios have their own workflow, `scenarios.yml`, started by hand with the scenarios, tries and model as inputs. It needs the repository secret `ANTHROPIC_API_KEY`, and it keeps each run as an artifact.
 
 Results go to `harness/runs/` (gitignored). The design is in [docs/DESIGN.md](docs/DESIGN.md) and the state of the work in [docs/PROGRESS.md](docs/PROGRESS.md).
 

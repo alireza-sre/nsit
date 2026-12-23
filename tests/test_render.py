@@ -3,6 +3,7 @@
 Within budget, protected regions untouched, broken blocks repaired, and regenerating is idempotent.
 Run: python3 -m unittest discover -s tests
 """
+
 import json
 import os
 import re
@@ -21,7 +22,8 @@ PROTECTED = """<!-- DO NOT EDIT: compliance, owned by legal -->
 - Card numbers are never stored, not even masked.
 <!-- END DO NOT EDIT -->
 """
-CLAUDE_MD = """# Shopfront
+CLAUDE_MD = (
+    """# Shopfront
 
 A small shop backend.
 
@@ -30,7 +32,9 @@ A small shop backend.
 - Money is integer cents everywhere; never use float for prices.
 - Format code with `black`.
 
-""" + PROTECTED
+"""
+    + PROTECTED
+)
 
 REC = {"kind": "decision", "slot": "build.pkg", "text": "Use pnpm, not npm", "why": "CI caches pnpm"}
 
@@ -58,19 +62,30 @@ def outside(text):
 class Line(unittest.TestCase):
     def test_design_format(self):
         rep = R.replay([ev("add", "r3f9a1c", "2026-12-01T10:00:00Z", record=rec(ends="merged:ci-rework"))])
-        self.assertEqual(V.record_line(rep.get("r3f9a1c"), rep),
-                         "- Use pnpm, not npm. Why: CI caches pnpm. (Alex, 2026-12-01, until merged:ci-rework) [r3f9a1c]")
+        self.assertEqual(
+            V.record_line(rep.get("r3f9a1c"), rep),
+            "- Use pnpm, not npm. Why: CI caches pnpm. (Alex, 2026-12-01, until merged:ci-rework) [r3f9a1c]",
+        )
 
     def test_relayed_and_no_end(self):
         rep = R.replay([ev("add", "r000001", "2026-12-01T10:00:00Z", record=rec(who="Priya", via="Sam"))])
-        self.assertEqual(V.record_line(rep.get("r000001"), rep),
-                         "- Use pnpm, not npm. Why: CI caches pnpm. (Priya, relayed by Sam, 2026-12-01) [r000001]")
+        self.assertEqual(
+            V.record_line(rep.get("r000001"), rep),
+            "- Use pnpm, not npm. Why: CI caches pnpm. (Priya, relayed by Sam, 2026-12-01) [r000001]",
+        )
 
     def test_override_written_on_both_sides(self):
-        rep = R.replay([
-            ev("add", "r3f9a1c", "2026-12-01T10:00:00Z", record=rec()),
-            ev("add", "r5d0b2a", "2026-12-02T10:00:00Z", record=rec(slot="legacy.pkg", text="Use npm",
-                                                                      scope=["paths:src/legacy/**"], overrides="r3f9a1c"))])
+        rep = R.replay(
+            [
+                ev("add", "r3f9a1c", "2026-12-01T10:00:00Z", record=rec()),
+                ev(
+                    "add",
+                    "r5d0b2a",
+                    "2026-12-02T10:00:00Z",
+                    record=rec(slot="legacy.pkg", text="Use npm", scope=["paths:src/legacy/**"], overrides="r3f9a1c"),
+                ),
+            ]
+        )
         self.assertIn("(not in src/legacy/**: see r5d0b2a)", V.record_line(rep.get("r3f9a1c"), rep))
         self.assertIn("In src/legacy/** this replaces r3f9a1c.", V.record_line(rep.get("r5d0b2a"), rep))
 
@@ -90,8 +105,12 @@ class Line(unittest.TestCase):
 def many(n, guarded=(), scope=None):
     lines = []
     for i in range(n):
-        r = rec(slot="a.s%03d" % i, text="Rule number %03d" % i, scope=scope or ["global"],
-                guard="tool=Edit,path=g%d/**,level=block" % i if i in guarded else None)
+        r = rec(
+            slot="a.s%03d" % i,
+            text="Rule number %03d" % i,
+            scope=scope or ["global"],
+            guard="tool=Edit,path=g%d/**,level=block" % i if i in guarded else None,
+        )
         lines.append(ev("add", "r%06x" % i, "2026-12-01T10:%02d:%02dZ" % (i // 60, i % 60), record=r))
     return R.replay(lines)
 
@@ -112,13 +131,19 @@ class Budget(unittest.TestCase):
         shown = re.findall(r"\[(r[0-9a-f]{6})\]", "\n".join(body))
         self.assertEqual(len(shown) + len(over), 120)
         self.assertEqual(shown[0], "r000007")  # the guarded one is kept
-        self.assertIn("r000000", over)        # the oldest goes first
+        self.assertIn("r000000", over)  # the oldest goes first
         self.assertTrue(body[-1].startswith("- %d more records not shown" % len(over)))
 
     def test_char_budget_with_long_lines(self):
-        lines = [ev("add", "r%06x" % i, "2026-12-01T10:00:%02dZ" % i,
-                    record=rec(slot="a.s%d" % i, text=("Long rule %d " % i) + "x" * 180, why="y" * 190))
-                 for i in range(40)]
+        lines = [
+            ev(
+                "add",
+                "r%06x" % i,
+                "2026-12-01T10:00:%02dZ" % i,
+                record=rec(slot="a.s%d" % i, text=("Long rule %d " % i) + "x" * 180, why="y" * 190),
+            )
+            for i in range(40)
+        ]
         body, over = V.render_block(R.replay(lines))
         self.assertLessEqual(sum(len(x) + 1 for x in body), V.HARD_CHARS)
         self.assertTrue(over)
@@ -139,19 +164,46 @@ class Budget(unittest.TestCase):
 
 class Rules(unittest.TestCase):
     def test_grouped_by_area_and_globs(self):
-        rep = R.replay([
-            ev("add", "r000001", "2026-12-01T10:00:01Z", record=rec(slot="checkout.docs", text="Docstrings",
-                                                                      scope=["paths:src/shop/checkout/**"])),
-            ev("add", "r000002", "2026-12-01T10:00:02Z", record=rec(slot="checkout.money", text="Cents",
-                                                                      scope=["paths:src/shop/checkout/**"])),
-            ev("add", "r000003", "2026-12-01T10:00:03Z", record=rec(slot="ui.web", text="Web only",
-                                                                      scope=["paths:web/**,app/**"])),
-            ev("add", "r000004", "2026-12-01T10:00:04Z", record=rec(slot="ui.cli", text="CLI only",
-                                                                      scope=["paths:cli/**"])),
-            ev("add", "r000005", "2026-12-01T10:00:05Z", record=rec(slot="rel.notes", text="Changelog",
-                                                                      scope=["tasks:release"])),
-            ev("add", "r000006", "2026-12-01T10:00:06Z", record=rec(slot="test.run", text="Use -q",
-                                                                      scope=["commands:pytest"]))])
+        rep = R.replay(
+            [
+                ev(
+                    "add",
+                    "r000001",
+                    "2026-12-01T10:00:01Z",
+                    record=rec(slot="checkout.docs", text="Docstrings", scope=["paths:src/shop/checkout/**"]),
+                ),
+                ev(
+                    "add",
+                    "r000002",
+                    "2026-12-01T10:00:02Z",
+                    record=rec(slot="checkout.money", text="Cents", scope=["paths:src/shop/checkout/**"]),
+                ),
+                ev(
+                    "add",
+                    "r000003",
+                    "2026-12-01T10:00:03Z",
+                    record=rec(slot="ui.web", text="Web only", scope=["paths:web/**,app/**"]),
+                ),
+                ev(
+                    "add",
+                    "r000004",
+                    "2026-12-01T10:00:04Z",
+                    record=rec(slot="ui.cli", text="CLI only", scope=["paths:cli/**"]),
+                ),
+                ev(
+                    "add",
+                    "r000005",
+                    "2026-12-01T10:00:05Z",
+                    record=rec(slot="rel.notes", text="Changelog", scope=["tasks:release"]),
+                ),
+                ev(
+                    "add",
+                    "r000006",
+                    "2026-12-01T10:00:06Z",
+                    record=rec(slot="test.run", text="Use -q", scope=["commands:pytest"]),
+                ),
+            ]
+        )
         files, over, sizes = V.render_rules(rep)
         self.assertEqual(sorted(files), ["nsit-checkout.md", "nsit-ui-app-web.md", "nsit-ui-cli.md"])
         text = files["nsit-checkout.md"]
@@ -164,17 +216,25 @@ class Rules(unittest.TestCase):
         self.assertNotIn("r000006", everything)
 
     def test_ended_and_superseded_are_only_in_the_ledger(self):
-        rep = R.replay([ev("add", "r000001", "2026-12-01T10:00:01Z", record=rec()),
-                        ev("add", "r000002", "2026-12-01T10:00:02Z", record=dict(rec(text="Use bun"), supersedes="r000001")),
-                        ev("add", "r000003", "2026-12-01T10:00:03Z", record=rec(slot="x.y", text="Old")),
-                        ev("set", "r000003", "2026-12-01T10:00:04Z", fields={"status": "ended", "reason": "date:2026-12-02"}),
-                        ev("add", "r000004", "2026-12-01T10:00:05Z", record=rec(slot="x.z", text="Moved")),
-                        ev("set", "r000004", "2026-12-01T10:00:06Z", fields={"status": "stale", "reason": "a.py is gone"})])
+        rep = R.replay(
+            [
+                ev("add", "r000001", "2026-12-01T10:00:01Z", record=rec()),
+                ev("add", "r000002", "2026-12-01T10:00:02Z", record=dict(rec(text="Use bun"), supersedes="r000001")),
+                ev("add", "r000003", "2026-12-01T10:00:03Z", record=rec(slot="x.y", text="Old")),
+                ev("set", "r000003", "2026-12-01T10:00:04Z", fields={"status": "ended", "reason": "date:2026-12-02"}),
+                ev("add", "r000004", "2026-12-01T10:00:05Z", record=rec(slot="x.z", text="Moved")),
+                ev("set", "r000004", "2026-12-01T10:00:06Z", fields={"status": "stale", "reason": "a.py is gone"}),
+            ]
+        )
         body = "\n".join(V.render_block(rep)[0])
         self.assertEqual(re.findall(r"\[(r\d+)\]", body), ["r000002"])
         ledger = V.render_ledger(rep)
-        for title, rid in (("## Active (1)", "r000002"), ("## Stale (1)", "r000004"), ("## Ended (1)", "r000003"),
-                           ("## Superseded (1)", "r000001")):
+        for title, rid in (
+            ("## Active (1)", "r000002"),
+            ("## Stale (1)", "r000004"),
+            ("## Ended (1)", "r000003"),
+            ("## Superseded (1)", "r000001"),
+        ):
             self.assertIn(title, ledger)
             self.assertIn("### %s" % rid, ledger)
         self.assertIn("superseded by r000002", ledger)
@@ -200,8 +260,9 @@ class Block(unittest.TestCase):
         text = "head\n  " + V.BEGIN + "  \nold line\n" + V.END + "\ntail without newline"
         new, how = V.apply_block(text, self.BODY)
         self.assertEqual(how, "updated")
-        self.assertEqual(new, "head\n  " + V.BEGIN + "  \n" + "\n".join(self.BODY) + "\n" + V.END
-                         + "\ntail without newline")
+        self.assertEqual(
+            new, "head\n  " + V.BEGIN + "  \n" + "\n".join(self.BODY) + "\n" + V.END + "\ntail without newline"
+        )
         self.assertEqual(V.apply_block(new, self.BODY), (new, "unchanged"))
         emptied, how = V.apply_block(new, [])
         self.assertEqual((emptied, how), ("head\n  " + V.BEGIN + "  \n" + V.END + "\ntail without newline", "updated"))

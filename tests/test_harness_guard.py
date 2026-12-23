@@ -3,7 +3,9 @@
 Run: python3 -m unittest tests/test_harness_guard.py   (pytest collects it too)
 No model is called: every test either refuses before launching or replaces subprocess.run.
 """
+
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -26,8 +28,13 @@ def _no_launch(*args, **kwargs):
 
 class RepoCwdGuard(unittest.TestCase):
     def test_refuses_repo_and_every_folder_inside(self):
-        for cwd in (REPO, os.path.join(REPO, "harness"), os.path.join(REPO, "solution", "nsit"),
-                    os.path.join(REPO, ".worklog"), REPO + os.sep):
+        for cwd in (
+            REPO,
+            os.path.join(REPO, "harness"),
+            os.path.join(REPO, "solution", "nsit"),
+            os.path.join(REPO, ".worklog"),
+            REPO + os.sep,
+        ):
             with self.subTest(cwd=cwd), self.assertRaises(claudelib.RepoCwdRefused):
                 claudelib.check_cwd(cwd)
 
@@ -86,8 +93,10 @@ class RunnerRefuses(unittest.TestCase):
 
     def test_session_step_in_repo_is_refused_without_launching(self):
         t = self._try(REPO)
-        with mock.patch.object(claudelib.subprocess, "run", side_effect=_no_launch), \
-                mock.patch.object(run.subprocess, "run", side_effect=_no_launch):
+        with (
+            mock.patch.object(claudelib.subprocess, "run", side_effect=_no_launch),
+            mock.patch.object(run.subprocess, "run", side_effect=_no_launch),
+        ):
             with self.assertRaises(claudelib.RepoCwdRefused):
                 t._session(run.session("S1", "say hi"))
 
@@ -100,10 +109,12 @@ class RunnerRefuses(unittest.TestCase):
     def test_a_whole_try_in_the_repo_ends_inconclusive_and_launches_nothing(self):
         t = self._try(None, keep_projects=False)  # cleanup on: it must still leave the repo alone
         t.scenario.STEPS = [run.session("S1", "say hi")]
-        with mock.patch.object(run.tempfile, "mkdtemp", return_value=REPO), \
-                mock.patch.object(run.shutil, "rmtree", side_effect=_no_launch), \
-                mock.patch.object(claudelib.subprocess, "run", side_effect=_no_launch), \
-                mock.patch.object(run.subprocess, "run", side_effect=_no_launch):
+        with (
+            mock.patch.object(run.tempfile, "mkdtemp", return_value=REPO),
+            mock.patch.object(run.shutil, "rmtree", side_effect=_no_launch),
+            mock.patch.object(claudelib.subprocess, "run", side_effect=_no_launch),
+            mock.patch.object(run.subprocess, "run", side_effect=_no_launch),
+        ):
             result = t.run()
         self.assertEqual(result["outcome"], "inconclusive")
         self.assertIn("inside the nsit repo", " ".join(result["inconclusive"]))
@@ -128,7 +139,9 @@ class TranscriptCleanup(unittest.TestCase):
 
     def test_removes_the_runners_own_transcript_folder(self):
         p, d = self._project(claudelib.RUN_PREFIX + "guard-")
-        self.assertTrue(os.path.basename(d).startswith("-tmp-nsit-run-"))
+        # /tmp resolves to /private/tmp on macOS, and Claude Code names the folder after the resolved path.
+        tmp_slug = re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath("/tmp"))
+        self.assertTrue(os.path.basename(d).startswith(tmp_slug + "-nsit-run-"), d)
         self.assertEqual(claudelib.remove_run_transcripts(p), d)
         self.assertFalse(os.path.exists(d))
 
@@ -142,6 +155,51 @@ class TranscriptCleanup(unittest.TestCase):
         os.makedirs(d)
         self.assertIsNone(claudelib.remove_run_transcripts(REPO))
         self.assertTrue(os.path.isdir(d))
+
+
+class FailingTryKeepsEverything(unittest.TestCase):
+    """A try that doesn't pass keeps its project and Claude Code's session folder, and every shell step's full
+    output; a passing try is cleaned up as before. No model call: the scenario has only a shell step."""
+
+    setUp = TranscriptCleanup.setUp
+
+    def _try(self, passes):
+        out = tempfile.mkdtemp(dir="/tmp")
+        self.addCleanup(shutil.rmtree, out, True)
+        check = (lambda t: None) if passes else (lambda t: t.expect(False, "boom"))
+        mod = types.SimpleNamespace(
+            NAME="keep", check=check, STEPS=[run.shell("seq 1 5000; echo oops >&2", name="long")]
+        )
+        t = run.Try(mod, "plugin", 1, out, opts=types.SimpleNamespace(keep_projects=False))
+        t._global_checks = lambda: None
+        real_build = t._build_project
+
+        def build():  # a session folder, as Claude Code would have left one
+            real_build()
+            d = claudelib.transcript_dir(t.project)
+            os.makedirs(d)
+            with open(os.path.join(d, "s.jsonl"), "w") as fh:
+                fh.write("{}\n")
+
+        t._build_project = build
+        return t.run(), out, t.project
+
+    def test_a_failing_try_keeps_project_sessions_and_full_shell_output(self):
+        res, out, project = self._try(passes=False)
+        self.assertEqual((res["outcome"], res["kept"]), ("fail", ["project", "claude-sessions"]))
+        self.assertTrue(os.path.isfile(os.path.join(out, "claude-sessions", "s.jsonl")))
+        self.assertTrue(os.path.isdir(os.path.join(out, "project")))
+        shell = open(os.path.join(out, "long.shell.txt")).read()
+        self.assertIn("\n1\n2\n", shell)
+        self.assertIn("5000", shell)
+        self.assertIn("oops", shell)
+        self.assertFalse(os.path.exists(project), "the /tmp project is still cleaned up")
+
+    def test_a_passing_try_keeps_no_copy(self):
+        res, out, _project = self._try(passes=True)
+        self.assertNotIn("kept", res)
+        self.assertFalse(os.path.exists(os.path.join(out, "project")))
+        self.assertFalse(os.path.exists(os.path.join(out, "claude-sessions")))
 
 
 if __name__ == "__main__":

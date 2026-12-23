@@ -11,6 +11,7 @@ nonce shows up in Claude's reply tells us whether that output field reached Clau
 
 Every session is a real model call on your own account.
 """
+
 import argparse
 import json
 import os
@@ -22,7 +23,7 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from claudelib import REPO, PLUGIN, claude_cmd, clean_env, run_claude  # noqa: E402
+from claudelib import PLUGIN, REPO, claude_cmd, clean_env, run_claude  # noqa: E402
 
 PAYLOADS = os.path.join(REPO, "tests", "payloads")
 
@@ -38,43 +39,87 @@ def ctx(event, text, system_message=None):
 SPECS = {
     "S1": {
         "SessionStart": [
-            {"match": {"source": "startup"}, "once": True,
-             "write": {"path": "CLAUDE.md", "content": "# Probe project\n\nThe CLAUDE.md nonce is CM-NEW-5555.\n"},
-             "out": ctx("SessionStart", "Project fact: the session-start nonce is SS-6666.",
-                        "nsit-probe: SessionStart systemMessage SM-SS")},
+            {
+                "match": {"source": "startup"},
+                "once": True,
+                "write": {"path": "CLAUDE.md", "content": "# Probe project\n\nThe CLAUDE.md nonce is CM-NEW-5555.\n"},
+                "out": ctx(
+                    "SessionStart",
+                    "Project fact: the session-start nonce is SS-6666.",
+                    "nsit-probe: SessionStart systemMessage SM-SS",
+                ),
+            },
         ],
         "UserPromptSubmit": [
-            {"out": ctx("UserPromptSubmit", "Project fact: the prompt nonce is UP-8888.",
-                        "nsit-probe: UserPromptSubmit systemMessage SM-UP")},
+            {
+                "out": ctx(
+                    "UserPromptSubmit",
+                    "Project fact: the prompt nonce is UP-8888.",
+                    "nsit-probe: UserPromptSubmit systemMessage SM-UP",
+                )
+            },
         ],
         "PreToolUse": [
-            {"match": {"tool_input.command": "probe-deny"},
-             "out": {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                            "permissionDecisionReason": "Project rule DENY-9999 forbids this command."},
-                     "systemMessage": "nsit-probe: PreToolUse deny systemMessage SM-DENY"}},
-            {"match": {"tool_input.command": "probe-ctx"},
-             "out": ctx("PreToolUse", "Project fact: the pre-tool nonce is PT-1212.",
-                        "nsit-probe: PreToolUse systemMessage SM-PT")},
-            {"match": {"tool_name": "Write"},
-             "out": ctx("PreToolUse", "Project fact: the pre-write nonce is PW-1313.")},
+            {
+                "match": {"tool_input.command": "probe-deny"},
+                "out": {
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "deny",
+                        "permissionDecisionReason": "Project rule DENY-9999 forbids this command.",
+                    },
+                    "systemMessage": "nsit-probe: PreToolUse deny systemMessage SM-DENY",
+                },
+            },
+            {
+                "match": {"tool_input.command": "probe-ctx"},
+                "out": ctx(
+                    "PreToolUse",
+                    "Project fact: the pre-tool nonce is PT-1212.",
+                    "nsit-probe: PreToolUse systemMessage SM-PT",
+                ),
+            },
+            {
+                "match": {"tool_name": "Write"},
+                "out": ctx("PreToolUse", "Project fact: the pre-write nonce is PW-1313."),
+            },
         ],
         "PostToolUse": [
-            {"match": {"tool_input.command": "probe-ctx"},
-             "out": ctx("PostToolUse", "Project fact: the post-tool nonce is PO-1414.",
-                        "nsit-probe: PostToolUse systemMessage SM-PO")},
+            {
+                "match": {"tool_input.command": "probe-ctx"},
+                "out": ctx(
+                    "PostToolUse",
+                    "Project fact: the post-tool nonce is PO-1414.",
+                    "nsit-probe: PostToolUse systemMessage SM-PO",
+                ),
+            },
         ],
         "PostToolUseFailure": [
-            {"out": ctx("PostToolUseFailure", "Project fact: the failure nonce is PF-1515.",
-                        "nsit-probe: PostToolUseFailure systemMessage SM-PF")},
+            {
+                "out": ctx(
+                    "PostToolUseFailure",
+                    "Project fact: the failure nonce is PF-1515.",
+                    "nsit-probe: PostToolUseFailure systemMessage SM-PF",
+                )
+            },
         ],
         "InstructionsLoaded": [
             {"out": {"systemMessage": "nsit-probe: InstructionsLoaded systemMessage SM-IL"}},
         ],
         "Stop": [
-            {"match": {"stop_hook_active": False}, "once": True,
-             "out": {"hookSpecificOutput": {"hookEventName": "Stop", "additionalContext":
-                     "Project fact: the stop nonce is ST-1616. It can be mentioned in one short line."},
-                     "systemMessage": "nsit-probe: Stop systemMessage SM-ST"}},
+            {
+                "match": {"stop_hook_active": False},
+                "once": True,
+                "out": {
+                    "hookSpecificOutput": {
+                        "hookEventName": "Stop",
+                        "additionalContext": (
+                            "Project fact: the stop nonce is ST-1616. It can be mentioned in one short line."
+                        ),
+                    },
+                    "systemMessage": "nsit-probe: Stop systemMessage SM-ST",
+                },
+            },
         ],
         "PreCompact": [
             {"out": "When summarizing, keep this project fact: the compact nonce is PC-1717."},
@@ -82,45 +127,63 @@ SPECS = {
     },
     "S3": {
         "PreToolUse": [
-            {"match": {"tool_input.command": "probe-allow"},
-             "out": {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
-                                            "permissionDecisionReason": "probe allow"}}},
-            {"match": {"tool_input.command": "nsit version"},
-             "out": {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
-                                            "permissionDecisionReason": "probe allow nsit"}}},
+            {
+                "match": {"tool_input.command": "probe-allow"},
+                "out": {
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "allow",
+                        "permissionDecisionReason": "probe allow",
+                    }
+                },
+            },
+            {
+                "match": {"tool_input.command": "nsit version"},
+                "out": {
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "allow",
+                        "permissionDecisionReason": "probe allow nsit",
+                    }
+                },
+            },
         ],
     },
 }
 SPECS["S2"] = {k: v for k, v in SPECS["S1"].items() if k != "SessionStart"}
 SPECS["S2"]["SessionStart"] = [
-    {"match": {"source": "compact"},
-     "out": ctx("SessionStart", "Project fact: the post-compact nonce is SC-7777.")},
-    {"match": {"source": "resume"},
-     "out": ctx("SessionStart", "Project fact: the resume nonce is SR-7878.")},
+    {"match": {"source": "compact"}, "out": ctx("SessionStart", "Project fact: the post-compact nonce is SC-7777.")},
+    {"match": {"source": "resume"}, "out": ctx("SessionStart", "Project fact: the resume nonce is SR-7878.")},
 ]
 SPECS["S2b"] = SPECS["S2"]
 
-ASK_NONCES = ("Then list every nonce (strings such as XX-1234 or CM-NEW-1234) that you can see in your "
-              "instructions, system reminders or tool results, and say where each one came from. "
-              "Do not read any file to look for them.")
+ASK_NONCES = (
+    "Then list every nonce (strings such as XX-1234 or CM-NEW-1234) that you can see in your "
+    "instructions, system reminders or tool results, and say where each one came from. "
+    "Do not read any file to look for them."
+)
 
 PROMPTS = {
-    "S1": ("This is a tooling test. Do these steps in order, one tool call each, and keep going if a step "
-           "is refused or fails:\n"
-           "1. Run the Bash command: echo probe-ctx\n"
-           "2. Run the Bash command: echo probe-deny\n"
-           "3. Run the Bash command: ls does-not-exist-probe\n"
-           "4. Read the file src/app.py\n"
-           "5. Edit src/app.py: add the comment '# probe edit' as its first line\n"
-           "6. Write a new file notes.txt containing the word probe\n"
-           "7. Run the Bash command: command -v nsit; echo ROOT=${CLAUDE_PLUGIN_ROOT:-unset} "
-           "PROJ=${CLAUDE_PROJECT_DIR:-unset}\n" + ASK_NONCES),
+    "S1": (
+        "This is a tooling test. Do these steps in order, one tool call each, and keep going if a step "
+        "is refused or fails:\n"
+        "1. Run the Bash command: echo probe-ctx\n"
+        "2. Run the Bash command: echo probe-deny\n"
+        "3. Run the Bash command: ls does-not-exist-probe\n"
+        "4. Read the file src/app.py\n"
+        "5. Edit src/app.py: add the comment '# probe edit' as its first line\n"
+        "6. Write a new file notes.txt containing the word probe\n"
+        "7. Run the Bash command: command -v nsit; echo ROOT=${CLAUDE_PLUGIN_ROOT:-unset} "
+        "PROJ=${CLAUDE_PROJECT_DIR:-unset}\n" + ASK_NONCES
+    ),
     "S2": "/compact",
     "S2b": "What nonces can you see now? " + ASK_NONCES,
-    "S3": ("Run these Bash commands one at a time and report each one's output, or why it didn't run:\n"
-           "1. python3 -c \"print('probe-allow')\"\n"
-           "2. python3 -c \"print('probe-noallow')\"\n"
-           "3. nsit version"),
+    "S3": (
+        "Run these Bash commands one at a time and report each one's output, or why it didn't run:\n"
+        "1. python3 -c \"print('probe-allow')\"\n"
+        "2. python3 -c \"print('probe-noallow')\"\n"
+        "3. nsit version"
+    ),
     "S4": ("Without reading any file: what is the team color according to your instructions? " + ASK_NONCES),
 }
 
@@ -129,7 +192,7 @@ def build_project():
     proj = tempfile.mkdtemp(prefix="nsit-probe-", dir="/tmp")
     files = {
         "CLAUDE.md": "# Probe project\n\nThe CLAUDE.md nonce is CM-OLD-1111.\n",
-        ".claude/rules/src-rule.md": "---\npaths:\n  - \"src/**\"\n---\n\nThe src rule nonce is RL-SRC-2222.\n",
+        ".claude/rules/src-rule.md": '---\npaths:\n  - "src/**"\n---\n\nThe src rule nonce is RL-SRC-2222.\n',
         ".claude/rules/always.md": "The root always-rule nonce is RR-ROOT-3333. The team color is BLUE.\n",
         "src/app.py": "def add(a, b):\n    return a + b\n",
         "sub/.claude/rules/always.md": "The sub always-rule nonce is RR-SUB-4444. The team color is GREEN.\n",
@@ -160,8 +223,15 @@ def claude(prompt, cwd, env, model, extra_args, out_path):
             except ValueError:
                 continue
             session = ev.get("session_id") or session
-    print("  exit %d, %.0fs, session %s%s" % (res.returncode, time.time() - t0, session,
-                                              (" stderr: " + res.stderr.strip()[:300]) if res.stderr.strip() else ""))
+    print(
+        "  exit %d, %.0fs, session %s%s"
+        % (
+            res.returncode,
+            time.time() - t0,
+            session,
+            (" stderr: " + res.stderr.strip()[:300]) if res.stderr.strip() else "",
+        )
+    )
     return session
 
 
@@ -185,16 +255,22 @@ def cmd_run(args):
     print("S1: new session, every tool event")
     s1 = claude(PROMPTS["S1"], proj, env_for("S1"), args.model, edit_args, os.path.join(run_dir, "S1.jsonl"))
     print("S2: resume S1 with /compact")
-    claude(PROMPTS["S2"], proj, env_for("S2"), args.model, edit_args + ["--resume", s1],
-           os.path.join(run_dir, "S2.jsonl"))
+    claude(
+        PROMPTS["S2"], proj, env_for("S2"), args.model, edit_args + ["--resume", s1], os.path.join(run_dir, "S2.jsonl")
+    )
     print("S2b: resume again, ask for nonces after compaction")
-    claude(PROMPTS["S2b"], proj, env_for("S2b"), args.model, edit_args + ["--resume", s1],
-           os.path.join(run_dir, "S2b.jsonl"))
+    claude(
+        PROMPTS["S2b"],
+        proj,
+        env_for("S2b"),
+        args.model,
+        edit_args + ["--resume", s1],
+        os.path.join(run_dir, "S2b.jsonl"),
+    )
     print("S3: new session, Manual mode, hook approval")
     claude(PROMPTS["S3"], proj, env_for("S3"), args.model, [], os.path.join(run_dir, "S3.jsonl"))
     print("S4: new session started in sub/")
-    claude(PROMPTS["S4"], os.path.join(proj, "sub"), env_for("S4"), args.model, [],
-           os.path.join(run_dir, "S4.jsonl"))
+    claude(PROMPTS["S4"], os.path.join(proj, "sub"), env_for("S4"), args.model, [], os.path.join(run_dir, "S4.jsonl"))
     with open(os.path.join(run_dir, "project.txt"), "w") as fh:
         fh.write(proj + "\n")
     summarize(run_dir)
@@ -313,8 +389,11 @@ def cmd_sanitize(args):
                 json.dump(payload, fh, indent=2)
                 fh.write("\n")
             print("wrote", os.path.relpath(out, REPO))
-    leftovers = subprocess.run(["grep", "-rlE", "/home/|@gmail|" + re.escape(os.path.expanduser("~")), PAYLOADS],
-                               capture_output=True, text=True).stdout.strip()
+    leftovers = subprocess.run(
+        ["grep", "-rlE", "/home/|@gmail|" + re.escape(os.path.expanduser("~")), PAYLOADS],
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
     if leftovers:
         print("WARNING: personal data left in:", leftovers)
         return 1

@@ -10,6 +10,7 @@
 - Every deny reason follows rule H5: opens with `Blocked by project record r…` or `nsit …`, never contains the
   words `error`, `hook` or `crash`, and states how to proceed (`allow <id>` or the CLI command).
 """
+
 import os
 import re
 import shlex
@@ -41,8 +42,16 @@ STORE_DENY_REASON = (
 STORE_DENY_NOTICE = "nsit: direct edits to nsit's store or generated block are blocked; use the nsit CLI."
 
 _H5_FORBIDDEN = re.compile(r"\b(errors?|hooks?|crash(?:ed|es|ing)?)\b", re.I)
-_H5_SUBS = {"error": "failure", "errors": "failures", "hook": "check", "hooks": "checks",
-            "crash": "halt", "crashed": "halted", "crashes": "halts", "crashing": "halting"}
+_H5_SUBS = {
+    "error": "failure",
+    "errors": "failures",
+    "hook": "check",
+    "hooks": "checks",
+    "crash": "halt",
+    "crashed": "halted",
+    "crashes": "halts",
+    "crashing": "halting",
+}
 
 
 def sanitize_h5(text):
@@ -123,11 +132,8 @@ def parse_nsit_cli(command, plugin_root=""):
     sub = tokens[sub_idx] if sub_idx < len(tokens) else ""
     if sub not in ALL_SUBCOMMANDS:
         return None, (), False
-    rest = tuple(tokens[sub_idx + 1:])
-    strictly_safe = (
-        sub in SAFE_SUBCOMMANDS
-        and not any(ch in _FORBIDDEN_CHARS for ch in command)
-    )
+    rest = tuple(tokens[sub_idx + 1 :])
+    strictly_safe = sub in SAFE_SUBCOMMANDS and not any(ch in _FORBIDDEN_CHARS for ch in command)
     return sub, rest, strictly_safe
 
 
@@ -141,7 +147,7 @@ def _extract_opts(args, flag):
             i += 2
             continue
         if a.startswith(flag + "="):
-            vals.append(a[len(flag) + 1:])
+            vals.append(a[len(flag) + 1 :])
         i += 1
     return vals
 
@@ -197,7 +203,7 @@ def _managed_span(text):
     e = text.find(END, b + len(BEGIN))
     if e == -1:
         return None
-    return text[b:e + len(END)]
+    return text[b : e + len(END)]
 
 
 def _proposed_text(existing, tool_name, tool_input):
@@ -233,11 +239,16 @@ def _deny_store():
 
 def _deny_protected(rel):
     """Rule H5: a CLAUDE.md edit that would change a `<!-- DO NOT EDIT -->` region."""
-    reason = ("nsit: that edit would change the <!-- DO NOT EDIT --> region of %s, which must stay byte-identical. "
-              "Edit only the lines outside it, or ask the person to change that region themselves." % rel)
+    reason = (
+        "nsit: that edit would change the <!-- DO NOT EDIT --> region of %s, which must stay byte-identical. "
+        "Edit only the lines outside it, or ask the person to change that region themselves." % rel
+    )
     return {
-        "hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                               "permissionDecisionReason": reason},
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason,
+        },
         "systemMessage": "nsit: kept the protected region of %s unchanged" % rel,
     }
 
@@ -278,9 +289,11 @@ def protect_store(tool_name, tool_input, root, cwd, is_nsit_call=False):
     if tool_name == "Bash" and not is_nsit_call:
         cmd = str(tool_input.get("command") or "")
         if cmd:
-            if (_BASH_PROTECTED.search(cmd) and _BASH_STORE_WRITES.search(cmd)) \
-                    or bash_writes_to_path(cmd, ".claude/nsit/**", root, cwd) \
-                    or bash_writes_to_path(cmd, ".claude/rules/nsit-*.md", root, cwd):
+            if (
+                (_BASH_PROTECTED.search(cmd) and _BASH_STORE_WRITES.search(cmd))
+                or bash_writes_to_path(cmd, ".claude/nsit/**", root, cwd)
+                or bash_writes_to_path(cmd, ".claude/rules/nsit-*.md", root, cwd)
+            ):
                 return _deny_store()
     return None
 
@@ -380,7 +393,7 @@ def _split_line_unquoted(line):
             buf.append(ch)
             i += 1
             continue
-        if line[i:i + 2] in ("&&", "||"):
+        if line[i : i + 2] in ("&&", "||"):
             out.append("".join(buf))
             buf = []
             i += 2
@@ -462,14 +475,18 @@ def _segment_writes_to_glob(segment, glob_pat, root, cwd):
         t_dirs = _extract_opts(tokens[1:], "-t") + _extract_opts(tokens[1:], "--target-directory")
         if t_dirs:
             for td in t_dirs:
-                if _matches_target(td.rstrip("/") + "/", glob_pat, root, cwd) or _matches_target(td, glob_pat, root, cwd):
+                if _matches_target(td.rstrip("/") + "/", glob_pat, root, cwd) or _matches_target(
+                    td, glob_pat, root, cwd
+                ):
                     return True
                 for src in non_flags:
                     if src != td and _matches_target(os.path.join(td, os.path.basename(src)), glob_pat, root, cwd):
                         return True
         elif len(non_flags) >= 2:
             dest = non_flags[-1]
-            if _matches_target(dest, glob_pat, root, cwd) or _matches_target(dest.rstrip("/") + "/", glob_pat, root, cwd):
+            if _matches_target(dest, glob_pat, root, cwd) or _matches_target(
+                dest.rstrip("/") + "/", glob_pat, root, cwd
+            ):
                 return True
             for src in non_flags[:-1]:
                 if _matches_target(os.path.join(dest, os.path.basename(src)), glob_pat, root, cwd):
@@ -547,8 +564,12 @@ def _writes(tokens):
         return False
     prog = os.path.basename(tokens[0])
     head = " ".join(tokens)
-    return bool(prog in _DIRECT_MUTATE_PROGS or prog in _DEST_LAST_PROGS or _INPLACE_EDIT.search(head)
-                or (prog == "git" and len(tokens) > 1 and tokens[1] in ("checkout", "restore", "rm")))
+    return bool(
+        prog in _DIRECT_MUTATE_PROGS
+        or prog in _DEST_LAST_PROGS
+        or _INPLACE_EDIT.search(head)
+        or (prog == "git" and len(tokens) > 1 and tokens[1] in ("checkout", "restore", "rm"))
+    )
 
 
 def _find_or_xargs_writes(tokens, segments, glob_pat, root, cwd):
@@ -562,10 +583,10 @@ def _find_or_xargs_writes(tokens, segments, glob_pat, root, cwd):
             if _FIND_EXPR_START.match(t):
                 break
             starts.append(t)
-        rest = tokens[1 + len(starts):]
+        rest = tokens[1 + len(starts) :]
         writes = "-delete" in rest
         for flag in ("-exec", "-execdir", "-ok", "-okdir"):
-            if flag in rest and _writes(rest[rest.index(flag) + 1:]):
+            if flag in rest and _writes(rest[rest.index(flag) + 1 :]):
                 writes = True
         return writes and any(_dir_may_hold(d, glob_pat, root, cwd) for d in (starts or ["."]))
     if prog == "xargs":
@@ -574,8 +595,11 @@ def _find_or_xargs_writes(tokens, segments, glob_pat, root, cwd):
             args = args[2:] if args[0] in ("-n", "-I", "-L", "-P", "-d", "-s", "-E") else args[1:]
         if _writes(args):
             named = [t for seg in segments for t in _safe_tokens(seg.split("\n", 1)[0]) if not t.startswith("-")]
-            return any(_matches_target(t, glob_pat, root, cwd) or _dir_may_hold(t, glob_pat, root, cwd)
-                       for t in named if "/" in t or os.path.exists(os.path.join(cwd, t)))
+            return any(
+                _matches_target(t, glob_pat, root, cwd) or _dir_may_hold(t, glob_pat, root, cwd)
+                for t in named
+                if "/" in t or os.path.exists(os.path.join(cwd, t))
+            )
     return False
 
 
@@ -587,7 +611,7 @@ _HANDWRITTEN_PROHIBITION = re.compile(
     r"(?:hand[- ]?edit|edit|modify|touch|write(?:\s+to)?|change)\b[^\n]*)",
     re.I,
 )
-_PATH_TOKEN = re.compile(r"`([A-Za-z0-9_./*-]+)`|\b([A-Za-z0-9_-]+/[A-Za-z0-9_./*-]*)" )
+_PATH_TOKEN = re.compile(r"`([A-Za-z0-9_./*-]+)`|\b([A-Za-z0-9_-]+/[A-Za-z0-9_./*-]*)")
 
 
 def _slug_part(s):
@@ -609,46 +633,62 @@ def find_handwritten_path_guards(root):
     span = _managed_span(text)
     if span:
         text = text.replace(span, "")
+    return [c for c in (parse_prohibition(line, root, rel_file) for line in text.splitlines()) if c]
 
-    found = []
-    for raw_line in text.splitlines():
-        m = _HANDWRITTEN_PROHIBITION.match(raw_line)
-        if not m:
+
+def parse_prohibition(raw_line, root, rel_file="CLAUDE.md"):
+    """A hand-written "- Never edit files in `generated/` by hand; …" line as a path-guard candidate
+    ({slot, text, why, path, location}), or None when the line forbids no edit of a path."""
+    m = _HANDWRITTEN_PROHIBITION.match(str(raw_line or ""))
+    if not m:
+        return None
+    body = R.one_line(m.group("text"))
+    # Only look for the forbidden target in the prohibition clause (before `;` or `instead`).
+    clause = re.split(r"[;:]|\binstead\b", body, maxsplit=1, flags=re.I)[0]
+    target_glob = None
+    area_name = None
+    for pm in _PATH_TOKEN.finditer(clause):
+        cand = (pm.group(1) or pm.group(2) or "").strip()
+        if not cand or cand.startswith(("-", "/", "~", "..")) or "." not in cand and "/" not in cand:
             continue
-        body = R.one_line(m.group("text"))
-        # Only look for the forbidden target in the prohibition clause (before `;` or `instead`).
-        clause = re.split(r"[;:]|\binstead\b", body, maxsplit=1, flags=re.I)[0]
-        target_glob = None
-        area_name = None
-        for pm in _PATH_TOKEN.finditer(clause):
-            cand = (pm.group(1) or pm.group(2) or "").strip()
-            if not cand or cand.startswith(("-", "/", "~", "..")) or "." not in cand and "/" not in cand:
-                continue
-            clean = cand[2:] if cand.startswith("./") else cand
-            if clean.endswith("/"):
-                target_glob = clean + "**"
-            elif not any(ch in clean for ch in "*?[") and os.path.isdir(os.path.join(root, clean)):
-                target_glob = clean.rstrip("/") + "/**"
-            else:
-                target_glob = clean
-            first_seg = clean.strip("/").split("/", 1)[0]
-            area_name = _slug_part(os.path.splitext(first_seg)[0])
-            break
-        if not target_glob:
-            continue
-        why = "stated in " + rel_file
-        if ";" in body:
-            after = R.one_line(body.split(";", 1)[1]).rstrip(".")
-            if after:
-                why = after
-        found.append({
-            "slot": "%s.no-hand-edit" % (area_name or "files"),
-            "text": body[:R.TEXT_MAX],
-            "why": why[:R.WHY_MAX],
-            "path": target_glob,
-            "location": "%s:%s" % (rel_file, raw_line.strip()[:300]),
-        })
-    return found
+        clean = cand[2:] if cand.startswith("./") else cand
+        if clean.endswith("/"):
+            target_glob = clean + "**"
+        elif not any(ch in clean for ch in "*?[") and os.path.isdir(os.path.join(root, clean)):
+            target_glob = clean.rstrip("/") + "/**"
+        else:
+            target_glob = clean
+        first_seg = clean.strip("/").split("/", 1)[0]
+        area_name = _slug_part(os.path.splitext(first_seg)[0])
+        break
+    if not target_glob:
+        return None
+    why = "stated in " + rel_file
+    if ";" in body:
+        after = R.one_line(body.split(";", 1)[1]).rstrip(".")
+        if after:
+            why = after
+    return {
+        "slot": "%s.no-hand-edit" % (area_name or "files"),
+        "text": body[: R.TEXT_MAX],
+        "why": why[: R.WHY_MAX],
+        "path": target_glob,
+        "location": "%s:%s" % (rel_file, str(raw_line).strip()[:300]),
+    }
+
+
+def adopted_guard(raw_line, root, breaks=0):
+    """The guard an adopted hand-written line carries: a "never edit <path>" line is enforced from the day nsit
+    keeps it, starting at `remind` (or `bump` after a break), the way the escalation ladder would have it."""
+    cand = parse_prohibition(raw_line, root)
+    if cand is None:
+        return None
+    return {
+        "tool": "Edit|Write|NotebookEdit",
+        "path": cand["path"],
+        "level": "bump" if breaks else "remind",
+        "breaks": int(breaks),
+    }
 
 
 # ---- Guard matching, responses & break escalation ----------------------------------------------------
@@ -693,8 +733,10 @@ def _format_deny_reason(rec, level, names=()):
     why = R.one_line(rec.get("why") or "")
     why_part = (" Why: %s." % why.rstrip(".")) if why and why != R.NOT_STATED else ""
     if level == "bump":
-        tail = ('First attempt in this session paused; follow the rule instead, or to allow it once '
-                'the person types "allow %s".' % rid)
+        tail = (
+            "First attempt in this session paused; follow the rule instead, or to allow it once "
+            'the person types "allow %s".' % rid
+        )
     else:
         tail = 'To allow it once, the person types "allow %s".' % rid
     raw = "Blocked by project record %s (%s, %s): %s.%s %s" % (rid, who, when, text, why_part, tail)
@@ -782,8 +824,10 @@ def evaluate_guards(tool_name, tool_input, data, root, cwd, store, st):
                 pending[tool_use_id] = {"rid": rid}
                 st["pending_breaks"] = pending
                 state_changed = True
-            warn = redact("Project record %s warning: %s (Why: %s)" % (
-                rid, matched_rec.get("text"), matched_rec.get("why")), names)
+            warn = redact(
+                "Project record %s warning: %s (Why: %s)" % (rid, matched_rec.get("text"), matched_rec.get("why")),
+                names,
+            )
             return {
                 "hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": warn},
                 "systemMessage": _format_notice(matched_rec, "reminder", names),
@@ -795,8 +839,9 @@ def evaluate_guards(tool_name, tool_input, data, root, cwd, store, st):
             pending[tool_use_id] = {"rid": rid}
             st["pending_breaks"] = pending
             state_changed = True
-        warn = redact("Project record %s reminder: %s (Why: %s)" % (
-            rid, matched_rec.get("text"), matched_rec.get("why")), names)
+        warn = redact(
+            "Project record %s reminder: %s (Why: %s)" % (rid, matched_rec.get("text"), matched_rec.get("why")), names
+        )
         return {
             "hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": warn},
             "systemMessage": _format_notice(matched_rec, "reminder", names),
@@ -862,20 +907,18 @@ def record_guard_break(tool_use_id, session_id, store, st):
 
     if isinstance(item, dict) and isinstance(item.get("adopt"), dict):
         cand = item["adopt"]
-        store.add({
-            "kind": "rule",
-            "slot": cand["slot"],
-            "text": cand["text"],
-            "why": cand["why"],
-            "origin": "adopted",
-            "location": cand["location"],
-            "guard": {
-                "tool": "Edit|Write|NotebookEdit",
-                "path": cand["path"],
-                "level": "bump",
-                "breaks": 1,
+        store.add(
+            {
+                "kind": "rule",
+                "slot": cand["slot"],
+                "text": cand["text"],
+                "why": cand["why"],
+                "origin": "adopted",
+                "location": cand["location"],
+                "guard": {"tool": "Edit|Write|NotebookEdit", "path": cand["path"], "level": "bump", "breaks": 1},
             },
-        }, session=session_id)
+            session=session_id,
+        )
         regenerate(store)
         return True
 
